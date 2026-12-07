@@ -125,7 +125,13 @@ func (h *SearchProxyHandler) prepare(c *gin.Context, serviceSlug string) (*servi
 	action := strings.TrimPrefix(c.Param("action"), "/")
 	finalURL := base
 	if action != "" {
-		finalURL = base + "/" + action
+		// A config may point at the full endpoint (e.g. https://api.tavily.com/search)
+		// instead of the host. Do not append the action twice in that case.
+		if strings.HasSuffix(strings.ToLower(base), "/"+strings.ToLower(action)) {
+			finalURL = base
+		} else {
+			finalURL = base + "/" + action
+		}
 	}
 
 	// Copy query params, dropping the proxy key if the client put it there.

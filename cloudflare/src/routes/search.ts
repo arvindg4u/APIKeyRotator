@@ -41,7 +41,13 @@ const handler = async (c: Context<{ Bindings: Env }>) => {
   }
 
   const base = (config.target_base_url || DEFAULT_BASE).trim().replace(/\/+$/, '')
-  const target = new URL(action ? `${base}/${action}` : base)
+  const actionPath = action.replace(/^\/+/, '')
+  // A config may point at the full endpoint (e.g. https://api.tavily.com/search)
+  // instead of the host; do not append the action twice in that case.
+  const target =
+    actionPath && base.toLowerCase().endsWith(`/${actionPath.toLowerCase()}`)
+      ? new URL(base)
+      : new URL(actionPath ? `${base}/${actionPath}` : base)
   for (const [k, v] of url.searchParams) target.searchParams.set(k, v)
   // Never forward the proxy key upstream if the client put it in the query.
   for (const [k, v] of [...target.searchParams]) {

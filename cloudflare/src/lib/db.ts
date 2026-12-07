@@ -89,7 +89,14 @@ export async function createConfig(db: D1Database, input: ProxyConfigInput): Pro
       now,
     )
     .run()
-  return (await getConfigById(db, Number(res.meta.last_row_id)))!
+
+  const id = Number(res.meta.last_row_id)
+  const byId = Number.isFinite(id) && id > 0 ? await getConfigById(db, id) : null
+  if (byId) return byId
+  // last_row_id is not always populated; fall back to the unique slug.
+  const bySlug = await getConfigBySlug(db, input.slug)
+  if (bySlug) return bySlug
+  throw new Error('config was inserted but could not be read back')
 }
 
 export async function updateConfig(db: D1Database, id: number, input: ProxyConfigInput): Promise<ProxyConfig | null> {

@@ -281,3 +281,23 @@ func TestSearchProxyStripsProxyKey(t *testing.T) {
 		t.Fatalf("proxy key was forwarded upstream: %q", seen)
 	}
 }
+
+// A config may point at the full endpoint; the action must not be appended twice.
+func TestSearchProxyDoesNotDuplicateEndpoint(t *testing.T) {
+	var gotPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	defer upstream.Close()
+
+	handler, _, _ := newSearchTestHandler(t, upstream.URL+"/search", "dup-1")
+	recorder := doSearchCall(searchRouter(handler), `{"query":"hi"}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", recorder.Code, recorder.Body.String())
+	}
+	if gotPath != "/search" {
+		t.Fatalf("upstream path = %q, want /search (no duplication)", gotPath)
+	}
+}
