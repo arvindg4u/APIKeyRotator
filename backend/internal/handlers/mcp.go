@@ -193,7 +193,7 @@ func (h *MCPHandler) handleToolCall(c *gin.Context, slug string, rawParams json.
 			"tavily_map":      "map",
 			"tavily_feedback": "feedback",
 		}[params.Name]
-		status, responseBody, err := h.callTavily(c.Request.Context(), config, provider, http.MethodPost, endpoint, body)
+		status, responseBody, _, err := h.callTavily(c.Request.Context(), config, provider, http.MethodPost, endpoint, body)
 		if err != nil {
 			return toolError(err.Error()), nil
 		}
@@ -212,7 +212,9 @@ func (h *MCPHandler) handleToolCall(c *gin.Context, slug string, rawParams json.
 
 func (h *MCPHandler) handleResearch(c *gin.Context, config *models.ProxyConfig, provider services.SearchProvider, body []byte) (any, *jsonRPCError) {
 	// Research is asynchronous: POST returns a request_id, then poll GET.
-	status, responseBody, err := h.callTavily(c.Request.Context(), config, provider, http.MethodPost, "research", body)
+	// A research task is owned by the account that created it, so the same key
+	// must serve every poll — rotating mid-task returns 404.
+	status, responseBody, key, err := h.callTavily(c.Request.Context(), config, provider, http.MethodPost, "research", body)
 	if err != nil {
 		return toolError(err.Error()), nil
 	}
@@ -237,7 +239,7 @@ func (h *MCPHandler) handleResearch(c *gin.Context, config *models.ProxyConfig, 
 		case <-time.After(interval):
 		}
 
-		st, b, err := h.callTavily(c.Request.Context(), config, provider, http.MethodGet, "research/"+created.RequestID, nil)
+		st, b, err := h.callTavilyWithKey(c.Request.Context(), config, provider, key, http.MethodGet, "research/"+created.RequestID, nil)
 		if err != nil {
 			return toolError(err.Error()), nil
 		}
@@ -264,7 +266,7 @@ func (h *MCPHandler) handleResearch(c *gin.Context, config *models.ProxyConfig, 
 }
 
 // callTavily runs one Tavily REST call through the key rotation.
-func (h *MCPHandler) callTavily(ctx context.Context, config *models.ProxyConfig, provider services.SearchProvider, method, endpoint string, body []byte) (int, []byte, error) {
+func (h *MCPHandler) callTavily(ctx context.Context, config *models.ProxyConfig, provider services.SearchProvider, method, endpoint string, body []byte) (int, []byte, string, error) {
 	base := tavilyRoot(config)
 	target := base + "/" + strings.TrimPrefix(endpoint, "/")
 
@@ -272,14 +274,15 @@ func (h *MCPHandler) callTavily(ctx context.Context, config *models.ProxyConfig,
 	tried := make(map[string]bool)
 	var lastStatus int
 	var lastBody []byte
+	var lastKey string
 
 	for {
 		selected, err := rotator.Next(config, tried)
 		if err != nil {
 			if errors.Is(err, services.ErrNoAvailableKey) && lastStatus != 0 {
-				return lastStatus, lastBody, nil
+				return lastStatus, lastBody, lastKey, nil
 			}
-			return 0, nil, err
+			return 0, nil, "", err
 		}
 		tried[selected.KeyValue] = true
 
@@ -299,12 +302,12 @@ func (h *MCPHandler) callTavily(ctx context.Context, config *models.ProxyConfig,
 		}
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return resp.StatusCode, respBody, nil
+			return resp.StatusCode, respBody, selected.KeyValue, nil
 		}
 
 		class := provider.Classify(resp.StatusCode, resp.Header, respBody)
 		if !class.Retryable() {
-			return resp.StatusCode, respBody, nil
+			return resp.StatusCode, respBody, selected.KeyValue, nil
 		}
 		switch class.Class {
 		case services.SearchErrorCreditsExhausted:
@@ -314,9 +317,28 @@ func (h *MCPHandler) callTavily(ctx context.Context, config *models.ProxyConfig,
 		case services.SearchErrorBadKey:
 			rotator.MarkRateLimited(config.ID, selected.KeyValue, 0)
 		}
-		lastStatus, lastBody = resp.StatusCode, respBody
+		lastStatus, lastBody, lastKey = resp.StatusCode, respBody, selected.KeyValue
 		logger.Warningf("MCP '%s': upstream %d for key %s, trying next key", config.Slug, resp.StatusCode, maskForKeyLog(selected.KeyValue))
 	}
+}
+
+// callTavilyWithKey performs one Tavily call with a specific key (no rotation).
+// Used to keep every research poll on the account that created the task.
+func (h *MCPHandler) callTavilyWithKey(ctx context.Context, config *models.ProxyConfig, provider services.SearchProvider, key, method, endpoint string, body []byte) (int, []byte, error) {
+	target := tavilyRoot(config) + "/" + strings.TrimPrefix(endpoint, "/")
+	headers := map[string]string{"Content-Type": "application/json", "Accept": "application/json"}
+	provider.InjectKey(headers, key)
+
+	resp, err := h.doRequest(ctx, method, target, headers, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	resp.Body.Close()
+	if readErr != nil {
+		return resp.StatusCode, nil, readErr
+	}
+	return resp.StatusCode, respBody, nil
 }
 
 func (h *MCPHandler) doRequest(ctx context.Context, method, target string, headers map[string]string, body []byte) (*http.Response, error) {

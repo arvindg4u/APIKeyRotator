@@ -39,16 +39,16 @@ async function callTavily(
   method: string,
   endpoint: string,
   body: string | null,
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; key: string }> {
   const url = `${tavilyRoot(config)}/${endpoint.replace(/^\/+/, '')}`
   const activeKeys = (config.api_keys ?? []).filter((k) => k.is_active)
-  if (activeKeys.length === 0) return { status: 0, text: 'no active API keys' }
+  if (activeKeys.length === 0) return { status: 0, text: 'no active API keys', key: '' }
 
   const rpc = rotator(env, config.slug)
   const ids = activeKeys.map((k) => k.id)
   const tried: number[] = []
   const settings = cooldownSettings(env)
-  let last = { status: 0, text: '' }
+  let last = { status: 0, text: '', key: '' }
 
   for (let attempt = 0; attempt < Math.min(MAX_ATTEMPTS, ids.length); attempt++) {
     const pick = await rpc.next(ids, tried)
@@ -73,12 +73,12 @@ async function callTavily(
 
     const text = (await res.text().catch(() => '')).slice(0, MAX_BODY)
     if (res.status >= 200 && res.status < 300) {
-      return { status: res.status, text }
+      return { status: res.status, text, key: key.key_value }
     }
 
     const classification = classifySearchError(res.status, res.headers, text)
     if (!classification.retry) {
-      return { status: res.status, text }
+      return { status: res.status, text, key: key.key_value }
     }
     const waitMs =
       classification.class === 'credits_exhausted'
@@ -87,10 +87,36 @@ async function callTavily(
           ? classification.waitMs
           : settings.transient * 1000
     await rpc.markCooldown(pick.id, classification.class, waitMs)
-    last = { status: res.status, text }
+    last = { status: res.status, text, key: key.key_value }
   }
 
   return last
+}
+
+// One Tavily call with a specific key (no rotation). Research polls must use
+// the account that created the task, or the API returns 404.
+async function callTavilyWithKey(
+  env: Env,
+  config: ProxyConfig,
+  key: string,
+  method: string,
+  endpoint: string,
+  body: string | null,
+): Promise<{ status: number; text: string }> {
+  const url = `${tavilyRoot(config)}/${endpoint.replace(/^\/+/, '')}`
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'User-Agent': defaultUserAgent(env),
+    Authorization: `Bearer ${key}`,
+  })
+  try {
+    const res = await fetch(url, { method, headers, body: body ?? undefined, redirect: 'manual' })
+    const text = (await res.text().catch(() => '')).slice(0, MAX_BODY)
+    return { status: res.status, text }
+  } catch (error) {
+    return { status: 0, text: String(error) }
+  }
 }
 
 function toolText(text: string): Record<string, unknown> {
@@ -140,7 +166,7 @@ async function runToolCall(env: Env, slug: string, name: string, args: Record<st
     let interval = 2000
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, interval))
-      const poll = await callTavily(env, config, 'GET', `research/${requestId}`, null)
+      const poll = await callTavilyWithKey(env, config, created.key, 'GET', `research/${requestId}`, null)
       if (poll.status < 200 || poll.status >= 300) {
         return toolError(`Tavily API error (${poll.status}): ${poll.text}`)
       }

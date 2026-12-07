@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"api-key-rotator/backend/internal/infrastructure/cache/memory"
@@ -175,5 +177,57 @@ func TestMCPUnknownTool(t *testing.T) {
 	resp := mcpCall(t, router, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nope","arguments":{}}}`)
 	if _, ok := resp["error"]; !ok {
 		t.Fatalf("expected a JSON-RPC error, got %v", resp)
+	}
+}
+
+// Research tasks belong to the account that created them: every poll must use
+// the same key, otherwise Tavily answers 404 "No research task found".
+func TestMCPResearchPinsCreatingKey(t *testing.T) {
+	var mu sync.Mutex
+	var auths []string
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/research":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"request_id":"req-1","status":"pending"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/research/req-1":
+			if r.Header.Get("Authorization") != "Bearer research-1" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"detail":"No research task found for this request ID"}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"status":"completed","content":"research done"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	handler, _, _ := newMCPTestHandler(t, upstream.URL, "research-1", "research-2")
+	router := mcpRouter(handler)
+
+	resp := mcpCall(t, router, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"tavily_research","arguments":{"input":"why is the sky blue","model":"mini"}}}`)
+	result, _ := resp["result"].(map[string]any)
+	if result == nil {
+		t.Fatalf("result missing: %v", resp)
+	}
+	content, _ := result["content"].([]any)
+	first, _ := content[0].(map[string]any)
+	if got := first["text"].(string); got != "research done" {
+		t.Fatalf("research text = %q, want %q (all calls must use the creating key)", got, "research done")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, auth := range auths {
+		if auth != "Bearer research-1" {
+			t.Fatalf("research used %q; must pin the creating key for every poll (all: %v)", auth, auths)
+		}
 	}
 }
