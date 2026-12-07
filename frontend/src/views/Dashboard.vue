@@ -18,7 +18,7 @@
       </el-table-column>
       <el-table-column :label="$t('dashboard.table.targetUrl')" width="400">
          <template #default="scope">
-          <span class="target-url">{{ scope.row.config_type === 'LLM' ? scope.row.target_base_url : scope.row.target_url }}</span>
+          <span class="target-url">{{ (scope.row.config_type === 'LLM' || scope.row.config_type === 'SEARCH') ? scope.row.target_base_url : scope.row.target_url }}</span>
         </template>
       </el-table-column>
       <el-table-column prop="is_active" :label="$t('dashboard.table.status')">
@@ -62,7 +62,7 @@
           </el-tag>
         </div>
         <div class="config-card-slug">{{ config.slug }}</div>
-        <div class="config-card-url">{{ config.config_type === 'LLM' ? config.target_base_url : config.target_url }}</div>
+        <div class="config-card-url">{{ (config.config_type === 'LLM' || config.config_type === 'SEARCH') ? config.target_base_url : config.target_url }}</div>
         <div class="config-card-foot">
           <el-popconfirm
             :title="config.is_active ? $t('dashboard.disableConfirm') : $t('dashboard.enableConfirm')"
@@ -92,6 +92,7 @@
           <el-radio-group v-model="configForm.config_type" :disabled="isEditMode">
             <el-radio-button label="GENERIC">{{ $t('dashboard.form.genericApi') }}</el-radio-button>
             <el-radio-button label="LLM">{{ $t('dashboard.form.llmApi') }}</el-radio-button>
+            <el-radio-button label="SEARCH">{{ $t('dashboard.form.searchApi') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
         
@@ -148,15 +149,29 @@
           </el-form-item>
         </div>
 
-        <el-form-item :label="$t('dashboard.form.keyLocation')" prop="api_key_location">
-          <el-select v-model="configForm.api_key_location" :placeholder="llmKeyLocationPlaceholder">
-            <el-option label="Header" value="header" />
-            <el-option label="Query" value="query" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="$t('dashboard.form.keyName')" prop="api_key_name">
-          <el-input v-model="configForm.api_key_name" :placeholder="llmKeyNamePlaceholder" />
-        </el-form-item>
+        <!-- Search API专用字段 (Tavily 兼容) -->
+        <div v-if="configForm.config_type === 'SEARCH'">
+          <el-form-item :label="$t('dashboard.form.provider')" prop="api_format">
+            <el-select v-model="configForm.api_format">
+              <el-option :label="$t('dashboard.form.tavily')" value="tavily" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$t('dashboard.form.targetBaseUrl')" prop="target_base_url">
+            <el-input v-model="configForm.target_base_url" :placeholder="$t('dashboard.form.searchBaseUrlPlaceholder')" />
+          </el-form-item>
+        </div>
+
+        <div v-if="configForm.config_type !== 'SEARCH'">
+          <el-form-item :label="$t('dashboard.form.keyLocation')" prop="api_key_location">
+            <el-select v-model="configForm.api_key_location" :placeholder="llmKeyLocationPlaceholder">
+              <el-option label="Header" value="header" />
+              <el-option label="Query" value="query" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$t('dashboard.form.keyName')" prop="api_key_name">
+            <el-input v-model="configForm.api_key_name" :placeholder="llmKeyNamePlaceholder" />
+          </el-form-item>
+        </div>
 
         <el-form-item prop="extra_headers">
           <template #label>
@@ -201,7 +216,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, reactive, computed } from 'vue'
+import { ref, onMounted, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   getAllConfigs,
@@ -259,6 +274,18 @@ const initialFormState = {
 }
 const configForm = reactive({ ...initialFormState })
 
+// 搜索类型默认使用 Tavily；切换类型时补上默认服务商与基础地址
+watch(() => configForm.config_type, (type) => {
+  if (type === 'SEARCH') {
+    if (!configForm.api_format || configForm.api_format === 'openai_compatible') {
+      configForm.api_format = 'tavily'
+    }
+    if (!configForm.target_base_url) {
+      configForm.target_base_url = 'https://api.tavily.com'
+    }
+  }
+})
+
 // 表单校验规则
 const formRules = computed(() => ({
   config_type: [{ required: true, message: t('dashboard.form.validation.type') }],
@@ -266,7 +293,7 @@ const formRules = computed(() => ({
   slug: [{ required: true, message: t('dashboard.form.validation.slug'), trigger: 'blur' }],
   method: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.method') }],
   target_url: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.targetUrl'), trigger: 'blur' }],
-  target_base_url: [{ required: configForm.config_type === 'LLM', message: t('dashboard.form.validation.targetBaseUrl'), trigger: 'blur' }],
+  target_base_url: [{ required: configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH', message: t('dashboard.form.validation.targetBaseUrl'), trigger: 'blur' }],
   api_key_location: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.keyLocation') }],
   api_key_name: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.keyName'), trigger: 'blur' }],
 }))
@@ -333,12 +360,12 @@ const submitForm = async () => {
           is_active: configForm.is_active,
           method: configForm.config_type === 'GENERIC' ? configForm.method : null,
           target_url: configForm.config_type === 'GENERIC' ? configForm.target_url : null,
-          api_key_location: configForm.api_key_location,
-          api_key_name: configForm.api_key_name,
+          api_key_location: configForm.config_type === 'SEARCH' ? 'header' : configForm.api_key_location,
+          api_key_name: configForm.config_type === 'SEARCH' ? 'Authorization' : configForm.api_key_name,
           extra_headers: configForm.extra_headers || null,
-          api_format: configForm.config_type === 'LLM' ? configForm.api_format : null,
+          api_format: (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH') ? configForm.api_format : null,
           output_format: configForm.config_type === 'LLM' ? configForm.output_format : null,
-          target_base_url: configForm.config_type === 'LLM' ? configForm.target_base_url : null,
+          target_base_url: (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH') ? configForm.target_base_url : null,
         };
 
         if (isEditMode.value) {
@@ -416,6 +443,9 @@ const handleCopy = (row) => {
   if (row.config_type === 'GENERIC') {
     // 示例: http://localhost:8000/proxy/weather
     proxyUrl = `${baseUrl}/proxy/${row.slug}`;
+  } else if (row.config_type === 'SEARCH') {
+    // 示例: http://localhost:8000/search/tavily  (Tavily 兼容端点)
+    proxyUrl = `${baseUrl}/search/${row.slug}`;
   } else if (row.config_type === 'LLM') {
     // 示例: http://localhost:8000/llm/openai-prod
     // 注意：对于LLM，我们只复制base_url，因为具体的action由SDK调用时决定

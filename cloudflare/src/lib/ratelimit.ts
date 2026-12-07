@@ -82,3 +82,37 @@ export function parseRetryAfter(headers: Headers, bodyText: string): number {
   }
   return 0
 }
+
+// --- Search providers (Tavily) ---
+
+export type SearchClass = 'ok' | 'transient' | 'credits_exhausted' | 'bad_key' | 'client'
+
+export interface SearchClassification {
+  class: SearchClass
+  waitMs: number
+  retry: boolean
+}
+
+// Tavily status codes (docs.tavily.com/documentation/rate-limits):
+//   429 rate limit / 434 flex capacity -> transient (Retry-After)
+//   432 plan usage limit / 433 pay-as-you-go limit -> credits exhausted
+//   401 / 403 -> bad key
+//   400 / 422 -> client request error (pass through)
+export function classifySearchError(status: number, headers: Headers, bodyText: string): SearchClassification {
+  switch (status) {
+    case 429:
+    case 434:
+      return { class: 'transient', waitMs: parseRetryAfter(headers, bodyText), retry: true }
+    case 432:
+    case 433:
+      return { class: 'credits_exhausted', waitMs: 0, retry: true }
+    case 401:
+    case 403:
+      return { class: 'bad_key', waitMs: 0, retry: true }
+    case 400:
+    case 422:
+      return { class: 'client', waitMs: 0, retry: false }
+    default:
+      return { class: 'ok', waitMs: 0, retry: false }
+  }
+}

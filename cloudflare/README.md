@@ -8,6 +8,26 @@ A free-plan, Cloudflare-native reimplementation of the Go backend:
   cooldowns, 429 classification, per-config telemetry.
 - **Static assets** — the existing Vue admin UI from `../frontend/dist`.
 
+No KV is used anywhere. Configs/keys live in **D1**; rotation state (counter,
+cooldowns, telemetry) lives in the SQLite-backed Durable Object. Both are on the
+Workers Free plan.
+
+## Search rotator (Tavily)
+
+`config_type = "SEARCH"` (provider in `api_format`, default `tavily`). Call the
+endpoint like the Tavily API, using the global proxy key as the api_key:
+
+```
+POST https://<worker>/search/<slug>/search
+Authorization: Bearer <GLOBAL_PROXY_KEY>
+{ "query": "...", ... }
+```
+
+The handler injects `Authorization: Bearer tvly-...` for a rotated Tavily key.
+Error mapping: `429`/`434` → short cooldown; **`432`/`433` → out of credits →
+`SEARCH_EXHAUSTED_COOLDOWN_SECONDS` (24h)**; `401`/`403` → bad key; `400`/`422`
+returned to the caller unchanged. Add keys in the admin UI (Key Manager).
+
 The local Docker deployment is untouched; this is a parallel deployment with its own
 D1 database and its own copy of the proxy configs/keys.
 

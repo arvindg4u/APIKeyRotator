@@ -74,7 +74,8 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 		// 检查是否是API请求
 		if len(path) >= 6 && path[:6] == "/admin" ||
 			len(path) >= 7 && path[:7] == "/proxy" ||
-			len(path) >= 5 && path[:5] == "/llm" {
+			len(path) >= 5 && path[:5] == "/llm" ||
+			len(path) >= 7 && path[:7] == "/search" {
 			// API路径返回404
 			fmt.Printf("404 Not Found: %s %s\n", c.Request.Method, utils.RedactSecrets(c.Request.URL.Path, proxyKeys))
 			c.JSON(404, gin.H{"error": "Route not found"})
@@ -88,6 +89,7 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 	managementHandler := handlers.NewManagementHandler(cfg, dbRepo, cacheInterface)
 	proxyHandler := handlers.NewProxyHandler(cfg, dbRepo.GetDB(), cacheInterface)
 	llmProxyHandler := handlers.NewLLMProxyHandler(cfg, dbRepo.GetDB(), cacheInterface)
+	searchProxyHandler := handlers.NewSearchProxyHandler(cfg, dbRepo.GetDB(), cacheInterface)
 	statusHandler := handlers.NewStatusHandler(cfg, dbRepo.GetDB(), cacheInterface, telemetry.Default())
 
 	// 管理API路由组 - 后台管理接口
@@ -145,6 +147,10 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 	// LLM代理路由组 - 公开API接口
 	llmGroup := r.Group("/llm", telemetryMW)
 	llmGroup.Any("/:slug/*action", llmProxyHandler.HandleLLMProxy)
+
+	// 搜索代理路由组 (Tavily 兼容) - 公开API接口
+	searchGroup := r.Group("/search", telemetryMW)
+	searchGroup.Any("/:slug/*action", searchProxyHandler.HandleSearchProxy)
 
 	return r
 }

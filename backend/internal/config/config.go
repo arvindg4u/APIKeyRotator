@@ -25,6 +25,12 @@ const (
 	// DefaultFreeTierMaxCooldownSeconds 单次免费额度冷却的上限 (秒)。
 	// 免费额度按 7 天滚动窗口恢复, 所以允许冷却到 7 天。
 	DefaultFreeTierMaxCooldownSeconds = 604800 // 7 days
+	// DefaultSearchExhaustedCooldownSeconds 搜索账号额度耗尽 (Tavily 432/433)
+	// 之后的冷却时长 (秒)。额度按月恢复且错误里没有恢复时间戳, 用 24h 定时
+	// 冷却让 Key 在额度重置后自动回到轮换。
+	DefaultSearchExhaustedCooldownSeconds = 86400 // 24h
+	// DefaultSearchExhaustedMaxCooldownSeconds 单次搜索额度冷却上限 (秒)。
+	DefaultSearchExhaustedMaxCooldownSeconds = 604800 // 7 days
 )
 
 // Config 应用配置结构
@@ -66,6 +72,11 @@ type Config struct {
 	// 免费额度按滚动 7 天窗口恢复, 用普通 429 冷却会导致 Key 过早被重试。
 	FreeTierCooldownSeconds    int
 	FreeTierMaxCooldownSeconds int
+
+	// 搜索账号额度耗尽 (Tavily 432/433) 的定时冷却。
+	// 额度按月恢复且错误里没有恢复时间戳, 冷却到期后 Key 会自动回到轮换。
+	SearchExhaustedCooldownSeconds    int
+	SearchExhaustedMaxCooldownSeconds int
 
 	// 上游请求的默认 User-Agent。
 	// 客户端没带 UA 时使用，避免发出 Go 默认的 "Go-http-client/1.1" 被 WAF/CDN 拦截。
@@ -140,6 +151,9 @@ func Load() *Config {
 
 		FreeTierCooldownSeconds:    getEnvAsInt("FREE_TIER_COOLDOWN_SECONDS", DefaultFreeTierCooldownSeconds),
 		FreeTierMaxCooldownSeconds: getEnvAsInt("FREE_TIER_MAX_COOLDOWN_SECONDS", DefaultFreeTierMaxCooldownSeconds),
+
+		SearchExhaustedCooldownSeconds:    getEnvAsInt("SEARCH_EXHAUSTED_COOLDOWN_SECONDS", DefaultSearchExhaustedCooldownSeconds),
+		SearchExhaustedMaxCooldownSeconds: getEnvAsInt("SEARCH_EXHAUSTED_MAX_COOLDOWN_SECONDS", DefaultSearchExhaustedMaxCooldownSeconds),
 
 		// 客户端没带 User-Agent 时的兜底值
 		UpstreamUserAgent: getUpstreamUserAgent(),

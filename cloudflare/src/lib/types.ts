@@ -14,6 +14,7 @@ export interface Env {
   KEY_MAX_COOLDOWN_SECONDS?: string
   FREE_TIER_COOLDOWN_SECONDS?: string
   FREE_TIER_MAX_COOLDOWN_SECONDS?: string
+  SEARCH_EXHAUSTED_COOLDOWN_SECONDS?: string
 }
 
 export interface APIKey {

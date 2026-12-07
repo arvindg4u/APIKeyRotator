@@ -175,6 +175,36 @@ func (r *KeyRotator) MarkFreeTierExhausted(configID int32, keyValue string, cool
 		r.logPrefix, utils.MaskAPIKeyDefault(keyValue), cooldown)
 }
 
+// MarkExhausted marks a search-provider key as out of credits/quota
+// (Tavily 432/433, etc). The upstream does not report a reset time, so the
+// caller supplies a timed cooldown (or 0 to use SEARCH_EXHAUSTED_COOLDOWN_SECONDS).
+func (r *KeyRotator) MarkExhausted(configID int32, keyValue string, cooldown time.Duration) {
+	if !r.cooldownEnabled() {
+		return
+	}
+
+	if cooldown <= 0 {
+		cooldown = time.Duration(r.cfg.SearchExhaustedCooldownSeconds) * time.Second
+	}
+	max := time.Duration(r.cfg.SearchExhaustedMaxCooldownSeconds) * time.Second
+	if max <= 0 {
+		max = time.Duration(config.DefaultSearchExhaustedMaxCooldownSeconds) * time.Second
+	}
+	if cooldown > max {
+		cooldown = max
+	}
+
+	cacheKey := r.cooldownCacheKey(configID, keyValue)
+	expiresAt := time.Now().Add(cooldown)
+	if err := r.cacheClient.Set(context.Background(), cacheKey, expiresAt.Unix(), cooldown); err != nil {
+		warnCacheFailure(r.logPrefix, "search-exhausted cooldown write", err)
+	}
+	setFallbackCooldown(cacheKey, expiresAt)
+
+	logger.Warningf("%s: key %s has no search credits left; cooling for %s",
+		r.logPrefix, utils.MaskAPIKeyDefault(keyValue), cooldown)
+}
+
 // ClearCooldown 清除某个 Key 的冷却状态 (例如管理员在后台重新启用了这个 Key)
 func (r *KeyRotator) ClearCooldown(configID int32, keyValue string) {
 	if !r.cooldownEnabled() {
