@@ -5,6 +5,7 @@ import { adminRoutes } from './routes/admin'
 import { llmRoutes } from './routes/llm'
 import { proxyRoutes } from './routes/proxy'
 import { searchRoutes } from './routes/search'
+import { mcpRoutes } from './routes/mcp'
 
 // The Durable Object class must be exported from the Worker entrypoint.
 export { Rotator } from './do/rotator'
@@ -16,6 +17,7 @@ app.route('/admin', adminRoutes)
 app.route('/llm', llmRoutes)
 app.route('/proxy', proxyRoutes)
 app.route('/search', searchRoutes)
+app.route('/mcp', mcpRoutes)
 
 app.notFound((c) => c.json({ error: 'Route not found' }, 404))
 app.onError((err, c) => {

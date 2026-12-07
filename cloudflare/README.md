@@ -28,6 +28,21 @@ Error mapping: `429`/`434` → short cooldown; **`432`/`433` → out of credits 
 `SEARCH_EXHAUSTED_COOLDOWN_SECONDS` (24h)**; `401`/`403` → bad key; `400`/`422`
 returned to the caller unchanged. Add keys in the admin UI (Key Manager).
 
+## MCP endpoint (official Tavily tools)
+
+An agent harness consumes the provider as **MCP tools**. Point an MCP client at
+`https://<worker>/mcp/<slug>` with the global proxy key:
+
+```
+URL:     https://api-key-rotator.rvndkaswan.workers.dev/mcp/tavily
+Headers: Authorization: Bearer <GLOBAL_PROXY_KEY>
+```
+
+It serves the official Tavily tools over MCP Streamable HTTP:
+`tavily_search`, `tavily_extract`, `tavily_crawl`, `tavily_map`,
+`tavily_research`, `tavily_feedback` — each backed by the same key rotation and
+credit cooldowns. Local equivalent: `https://rotator.rvndha.duckdns.org/mcp/tavily`.
+
 The local Docker deployment is untouched; this is a parallel deployment with its own
 D1 database and its own copy of the proxy configs/keys.
 

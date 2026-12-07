@@ -75,7 +75,8 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 		if len(path) >= 6 && path[:6] == "/admin" ||
 			len(path) >= 7 && path[:7] == "/proxy" ||
 			len(path) >= 5 && path[:5] == "/llm" ||
-			len(path) >= 7 && path[:7] == "/search" {
+			len(path) >= 7 && path[:7] == "/search" ||
+			len(path) >= 4 && path[:4] == "/mcp" {
 			// API路径返回404
 			fmt.Printf("404 Not Found: %s %s\n", c.Request.Method, utils.RedactSecrets(c.Request.URL.Path, proxyKeys))
 			c.JSON(404, gin.H{"error": "Route not found"})
@@ -90,6 +91,7 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 	proxyHandler := handlers.NewProxyHandler(cfg, dbRepo.GetDB(), cacheInterface)
 	llmProxyHandler := handlers.NewLLMProxyHandler(cfg, dbRepo.GetDB(), cacheInterface)
 	searchProxyHandler := handlers.NewSearchProxyHandler(cfg, dbRepo.GetDB(), cacheInterface)
+	mcpHandler := handlers.NewMCPHandler(cfg, dbRepo.GetDB(), cacheInterface)
 	statusHandler := handlers.NewStatusHandler(cfg, dbRepo.GetDB(), cacheInterface, telemetry.Default())
 
 	// 管理API路由组 - 后台管理接口
@@ -151,6 +153,9 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 	// 搜索代理路由组 (Tavily 兼容) - 公开API接口
 	searchGroup := r.Group("/search", telemetryMW)
 	searchGroup.Any("/:slug/*action", searchProxyHandler.HandleSearchProxy)
+
+	// MCP 路由 (Tavily 官方工具, Streamable HTTP) - 公开API接口
+	r.Any("/mcp/:slug", mcpHandler.HandleMCP)
 
 	return r
 }
