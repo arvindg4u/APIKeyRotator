@@ -8,8 +8,10 @@
 
 - 🔑 **API密钥管理**: 支持多个API密钥的集中管理，包括添加、删除、启用/禁用操作
 - 🔄 **智能轮换**: 自动在多个密钥间轮换使用，避免单点故障和配额限制
-- 🌐 **多API类型支持**: 同时支持通用REST API和LLM模型API（如OpenAI、Claude等）
+- 🌐 **多API类型支持**: 同时支持通用REST API、LLM模型API（如OpenAI、Claude等）和搜索API（Tavily）
 - 🎯 **代理服务**: 为不同类型的API提供统一的代理接口，简化客户端集成
+- 🔎 **搜索 API 轮换**: 提供 Tavily 兼容的 `/search` 接口，在多个搜索账号间轮换；某个账号额度耗尽时将其挂起，自动改用下一个账号
+- 🧰 **MCP 工具**: 通过 MCP Streamable HTTP 在 `/mcp/:slug` 暴露 Tavily 官方工具，方便 Agent 框架以 MCP 工具形式使用搜索
 - 📊 **管理界面**: 基于Vue3的现代化Web管理界面，支持中英双语
 - 🔒 **安全认证**: JWT令牌认证和代理密钥验证
 - 🏗️ **灵活架构**: 支持SQLite/MySQL数据库和内存/Redis缓存
@@ -143,6 +145,7 @@ docker-compose -f docker-compose.enterprise.yml up -d
 
 - `backend/`: 后端服务，负责API代理、密钥管理和认证。
 - `frontend/`: 前端应用，提供一个用户友好的Web界面来管理代理配置和密钥。
+- `cloudflare/`: 可选的无服务器实现（Worker + D1 + Durable Object），提供相同的 `/llm`、`/proxy`、`/search` 和 `/mcp` 接口；详见 `cloudflare/README.md`。
 - `Dockerfile`: 用于构建轻量级版本的Docker镜像。
 - `Dockerfile.enterprise`: 用于构建企业级版本的Docker镜像。
 - `docker-compose.yml`: 用于快速部署轻量级版本。
@@ -190,6 +193,41 @@ curl -X POST ${PROXY_PUBLIC_BASE_URL}/llm/openai-openrouter/v1/chat/completions 
   "stream": false
 }'
 ```
+
+#### 🔎 搜索 API（Tavily）— `/search`
+
+创建一个配置：**服务类型** 选择 Search API，**服务标识 (Slug)** 填入 `tavily`，提供商选择 `Tavily`，然后把一个或多个 Tavily 账号密钥加入该配置的密钥池。调用方式与 Tavily API 完全一致，用全局代理密钥充当 api_key：
+
+```bash
+curl -X POST ${PROXY_PUBLIC_BASE_URL}/search/tavily/search \
+  -H "Authorization: Bearer ${GLOBAL_PROXY_KEYS}" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "opencode agent harness", "max_results": 3}'
+```
+
+slug 之后的路径会原样转发给 Tavily（`/search`、`/extract`、`/crawl`、`/map` 等），处理器每次尝试都会注入一个轮换后的 `Authorization: Bearer tvly-...`。错误映射：`429`/`434` → 短暂冷却；**`432`/`433`（套餐 / 按量额度耗尽）→ 按 `SEARCH_EXHAUSTED_COOLDOWN_SECONDS`（默认 24 小时）挂起该账号并改用下一个**；`401`/`403` → 密钥失效；`400`/`422` → 原样返回给调用方。额度按月恢复且错误里没有恢复时间，因此采用定时、自愈式的冷却——某个账号用尽不会拖垮整个接口。
+
+#### 🧰 MCP 工具 — `/mcp`
+
+将 MCP 客户端指向 `${PROXY_PUBLIC_BASE_URL}/mcp/<slug>`（例如 `/mcp/tavily`），并带上全局代理密钥：
+
+```
+URL:     https://your.domain.com/mcp/tavily
+Headers: Authorization: Bearer ${GLOBAL_PROXY_KEYS}
+```
+
+它使用 MCP **Streamable HTTP** 传输——基于 `POST` 的 JSON-RPC 2.0，返回 `application/json`，协议版本 `2025-06-18`（`GET` 返回 `405`，通知类消息返回 `202`）——并暴露 Tavily 官方工具：
+
+| 工具 | Tavily 端点 |
+|---|---|
+| `tavily_search` | `/search` |
+| `tavily_extract` | `/extract` |
+| `tavily_crawl` | `/crawl` |
+| `tavily_map` | `/map` |
+| `tavily_research` | `/research`（异步，轮询至完成，上限约 10 分钟） |
+| `tavily_feedback` | `/feedback` |
+
+每次工具调用都复用与 `/search` 相同的密钥轮换和额度冷却。`tavily_research` 是账号级的：创建任务的密钥会服务之后所有的轮询（中途换 Key 会返回 `404`）。
 
 ### 🐳 部署选项
 

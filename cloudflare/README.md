@@ -38,10 +38,13 @@ URL:     https://api-key-rotator.rvndkaswan.workers.dev/mcp/tavily
 Headers: Authorization: Bearer <GLOBAL_PROXY_KEY>
 ```
 
-It serves the official Tavily tools over MCP Streamable HTTP:
-`tavily_search`, `tavily_extract`, `tavily_crawl`, `tavily_map`,
-`tavily_research`, `tavily_feedback` — each backed by the same key rotation and
-credit cooldowns. Local equivalent: `https://rotator.rvndha.duckdns.org/mcp/tavily`.
+It serves the official Tavily tools over MCP Streamable HTTP (protocol `2025-06-18`,
+`POST` JSON-RPC with `application/json`; `GET` → 405): `tavily_search`,
+`tavily_extract`, `tavily_crawl`, `tavily_map`, `tavily_research`,
+`tavily_feedback` — each backed by the same key rotation and credit cooldowns.
+`tavily_research` is account-scoped: the key that created the task serves every poll
+(rotating mid-task would 404). Local equivalent:
+`https://rotator.rvndha.duckdns.org/mcp/tavily`.
 
 The local Docker deployment is untouched; this is a parallel deployment with its own
 D1 database and its own copy of the proxy configs/keys.

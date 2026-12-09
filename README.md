@@ -8,8 +8,10 @@ A lightweight API key management and rotation service designed to provide a simp
 
 - 🔑 **API Key Management**: Centralized management of multiple API keys with add, delete, enable/disable operations
 - 🔄 **Smart Rotation**: Automatic rotation between multiple keys to avoid single points of failure and quota limits
-- 🌐 **Multi-API Support**: Supports both generic REST APIs and LLM model APIs (like OpenAI, Claude, etc.)
+- 🌐 **Multi-API Support**: Supports generic REST APIs, LLM model APIs (like OpenAI, Claude, etc.) and search APIs (Tavily)
 - 🎯 **Proxy Service**: Unified proxy interface for different API types, simplifying client integration
+- 🔎 **Search API Rotator**: A Tavily-compatible `/search` endpoint that rotates a pool of search accounts, parking a key whose plan/credit quota runs out and continuing on the next account
+- 🧰 **MCP Tools**: Expose the official Tavily tools over MCP Streamable HTTP at `/mcp/:slug`, so an agent harness consumes search as MCP tools
 - 📊 **Management Interface**: Modern Vue3-based web management interface with bilingual support (English/Chinese)
 - 🔒 **Secure Authentication**: JWT token authentication and proxy key verification
 - 🏗️ **Flexible Architecture**: Supports SQLite/MySQL databases and memory/Redis caching
@@ -144,6 +146,7 @@ The project is divided into two main parts: `backend` (a core API service writte
 
 - `backend/`: The backend service responsible for API proxying, key management, and authentication.
 - `frontend/`: The frontend application that provides a user-friendly web interface for managing proxy configurations and keys.
+- `cloudflare/`: Optional free-plan reimplementation (Worker + D1 + Durable Object) that serves the same `/llm`, `/proxy`, `/search` and `/mcp` endpoints; see `cloudflare/README.md`.
 - `Dockerfile`: Used to build the Docker image for the lightweight version.
 - `Dockerfile.enterprise`: Used to build the Docker image for the enterprise version.
 - `docker-compose.yml`: For quick deployment of the lightweight version.
@@ -191,6 +194,41 @@ curl -X POST ${PROXY_PUBLIC_BASE_URL}/llm/openai-openrouter/v1/chat/completions 
   "stream": false
 }'
 ```
+
+#### 🔎 Search API (Tavily) — `/search`
+
+Create a config with **Service Type** = Search API, **Service Slug** = `tavily` and provider `Tavily`, then add one or more Tavily account keys to its pool. Call it exactly like the Tavily API, using the global proxy key as the api_key:
+
+```bash
+curl -X POST ${PROXY_PUBLIC_BASE_URL}/search/tavily/search \
+  -H "Authorization: Bearer ${GLOBAL_PROXY_KEYS}" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "opencode agent harness", "max_results": 3}'
+```
+
+The path after the slug is forwarded to Tavily unchanged (`/search`, `/extract`, `/crawl`, `/map`, …), and the handler injects a rotated `Authorization: Bearer tvly-...` per attempt. Error mapping: `429`/`434` → transient cooldown; **`432`/`433` (plan / pay-as-you-go quota) → parked for `SEARCH_EXHAUSTED_COOLDOWN_SECONDS` (default 24h)** and the next account is used; `401`/`403` → bad key; `400`/`422` → returned to the caller unchanged. The quota is monthly and the error has no reset time, so the cooldown is timed and self-healing — a spent account does not take the endpoint down.
+
+#### 🧰 MCP Tools — `/mcp`
+
+Point an MCP client at `${PROXY_PUBLIC_BASE_URL}/mcp/<slug>` (e.g. `/mcp/tavily`) with the global proxy key:
+
+```
+URL:     https://your.domain.com/mcp/tavily
+Headers: Authorization: Bearer ${GLOBAL_PROXY_KEYS}
+```
+
+It speaks the MCP **Streamable HTTP** transport — JSON-RPC 2.0 over `POST` with `application/json` responses, protocol version `2025-06-18` (`GET` answers `405`, notifications answer `202`) — and serves the official Tavily tools:
+
+| Tool | Tavily endpoint |
+|---|---|
+| `tavily_search` | `/search` |
+| `tavily_extract` | `/extract` |
+| `tavily_crawl` | `/crawl` |
+| `tavily_map` | `/map` |
+| `tavily_research` | `/research` (async, polled to completion, bounded ~10 min) |
+| `tavily_feedback` | `/feedback` |
+
+Every tool call goes through the same key rotation and credit cooldowns as `/search`. `tavily_research` is account-scoped: the key that created the task serves every poll (rotating mid-task would return `404`).
 
 ### 🐳 Deployment Options
 

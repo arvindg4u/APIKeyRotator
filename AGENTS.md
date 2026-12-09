@@ -61,6 +61,14 @@ backend build+vet+test, then frontend build.
   `EventSource` — native `EventSource` cannot send the admin `Authorization` header, and a token
   in the query string would leak into nginx/proxy logs. Through nginx the stream route needs
   `proxy_buffering off`.
+- Search rotator + MCP (`config_type = "SEARCH"`, `services/search_provider.go`,
+  `handlers/search_proxy.go`, `handlers/mcp.go`): `/search/:slug/*` is a Tavily-compatible proxy
+  (client sends the global proxy key as `Authorization: Bearer`, the handler swaps in a rotated
+  `tvly-...` key per attempt); `/mcp/:slug` serves the official Tavily tools over MCP Streamable
+  HTTP (`POST` JSON-RPC, `application/json`; `GET` → 405, notifications → 202). `432/433` = out of
+  credits → `MarkExhausted` (`SEARCH_EXHAUSTED_COOLDOWN_SECONDS`, default 24h); `429/434` transient;
+  `401/403` bad key; `400/422` passed through. `tavily_research` is account-scoped — every poll
+  must use the creating key.
 - Egress (`internal/egress/`, `EGRESS_*`) is off by default and deliberately ignores a global
   `HTTP_PROXY`/`HTTPS_PROXY`. Selection is round-robin from a rotating index with least-in-flight as
   the tie-break, then sticky per key for `EGRESS_STICKY_SECONDS` — do not "simplify" it back to
