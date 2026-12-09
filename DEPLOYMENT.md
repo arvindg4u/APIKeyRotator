@@ -244,6 +244,28 @@ cp -a "/home/ubuntu/.local/share/api-key-rotator.bak-<stamp>-pre-<tag>/." \
 sudo bash /home/ubuntu/.local/share/api-key-rotator/run-rotator.sh
 ```
 
+### 3.12 Egress pool (optional)
+
+`run-rotator.sh` passes the egress env to the container:
+
+```bash
+-e EGRESS_ENABLED=true \
+-e EGRESS_ENDPOINTS=oci=http://172.17.0.1:18160,local=http://172.17.0.1:18161,arvind=http://172.17.0.1:18162 \
+```
+
+- Each entry is an HTTP CONNECT proxy bound on the docker bridge (`172.17.0.1:1816x`), so
+  only the host and the container can reach it. `oci` and `arvind` are userspace WireGuard
+  (wireproxy) tunnels that egress from other OCI VMs; `local` is a direct passthrough on the
+  host IP.
+- Requests round-robin across the pool, sticky per key for `EGRESS_STICKY_SECONDS`, so the
+  upstream sees several source IPs instead of only the host's. This is the fix for a per-IP
+  "network rate limit"; without it every request egresses from `140.245.3.19`.
+- To drop the host IP entirely, remove `local=...` from `EGRESS_ENDPOINTS` and re-run
+  `run-rotator.sh`.
+- Verify each proxy before blaming the app:
+  `curl -sS -x http://172.17.0.1:1816x https://api.ipify.org`. If one is down the selector
+  fails over to the others (and cools the dead one), but the request is slower.
+
 ---
 
 ## 4. Rotate credentials and keys

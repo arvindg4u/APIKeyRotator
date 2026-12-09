@@ -62,7 +62,9 @@ backend build+vet+test, then frontend build.
   in the query string would leak into nginx/proxy logs. Through nginx the stream route needs
   `proxy_buffering off`.
 - Egress (`internal/egress/`, `EGRESS_*`) is off by default and deliberately ignores a global
-  `HTTP_PROXY`/`HTTPS_PROXY`.
+  `HTTP_PROXY`/`HTTPS_PROXY`. Selection is round-robin from a rotating index with least-in-flight as
+  the tie-break, then sticky per key for `EGRESS_STICKY_SECONDS` — do not "simplify" it back to
+  taking the first endpoint, or sequential traffic all rides one egress IP again.
 
 ## Production — do not improvise
 

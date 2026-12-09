@@ -13,6 +13,7 @@
 - 📊 **管理界面**: 基于Vue3的现代化Web管理界面，支持中英双语
 - 🔒 **安全认证**: JWT令牌认证和代理密钥验证
 - 🏗️ **灵活架构**: 支持SQLite/MySQL数据库和内存/Redis缓存
+- 🛰️ **出口 IP 池**: 通过多个 HTTP CONNECT 代理（例如 WireGuard 出口虚拟机）转发上游流量；请求在池内轮询，按 Key 保持粘性亲和，并自动冷却出错的出口 IP
 
 ## 🚀 接口抽象架构 + 优化构建
 
@@ -104,8 +105,8 @@ docker-compose -f docker-compose.enterprise.yml up -d
 | `GLOBAL_PROXY_KEYS` | 全局代理密钥，用逗号分隔。 | (空) | `key1,key2` |
 | `PROXY_TIMEOUT` | 上游响应头超时（秒）。非流式响应体空闲超过该时长也会被关闭；SSE/LLM 流式响应体不受此空闲超时限制。 | `30` | `60` |
 | `EGRESS_ENABLED` | 通过显式出口代理池转发上游请求,而不是直连。会忽略全局 `HTTP_PROXY`/`HTTPS_PROXY`。 | `false` | `true` |
-| `EGRESS_ENDPOINTS` | HTTP CONNECT 代理端点。支持 JSON 数组(`[{"id":"oci","url":"http://172.17.0.1:18160"}]`)或简写(`oci=http://172.17.0.1:18160,other=http://...`)。 | (空) | `http://172.17.0.1:18160` |
-| `EGRESS_STICKY_SECONDS` | 同一个 Key 保持同一个出口端点的时长。 | `900` | `1800` |
+| `EGRESS_ENDPOINTS` | HTTP CONNECT 代理端点。支持 JSON 数组(`[{"id":"oci","url":"http://172.17.0.1:18160"}]`)或简写(`oci=http://172.17.0.1:18160,other=http://...`)。请求会在池内轮询；详见下方出口选择说明。 | (空) | `http://172.17.0.1:18160` |
+| `EGRESS_STICKY_SECONDS` | 同一个 Key 保持同一个出口端点的时长；设为 `0` 可关闭亲和。 | `900` | `1800` |
 | `EGRESS_COOLDOWN_SECONDS` | 出口端点网络错误或 403 后的基础冷却时间(每次失败翻倍,上限 1 小时)。 | `300` | `600` |
 | `EGRESS_COOLDOWN_ON_429` | 上游 429 时是否也冷却出口端点。通常关闭:429 一般是 Key/账号级别,不是 IP 级别。 | `false` | `true` |
 | `KEY_COOLDOWN_SECONDS` | 上游返回 429 后该 Key 的冷却时长（秒）。上游返回 Retry-After 时以其为准。设置为 `0` 可关闭冷却。 | `60` | `120` |
@@ -133,6 +134,8 @@ docker-compose -f docker-compose.enterprise.yml up -d
 | `REDIS_PORT` | Redis端口。 | | `6379` |
 | `REDIS_PASSWORD` | Redis密码。 | | (空) |
 | `REDIS_URL` | Redis连接字符串 (优先)。 | | `redis://...` |
+
+> **出口选择。** 当 `EGRESS_ENABLED=true` 时，选择器从轮转后的下标开始扫描，并选取在途请求数最少的端点：因此顺序请求会在池内轮询，而并发的突发请求仍会尽量每个端点各分一个。在 `EGRESS_STICKY_SECONDS` 之内，同一个 Key 会保持它用过的端点，单个会话中途不会频繁切换 IP。网络错误或 `403` 会冷却该端点（`EGRESS_COOLDOWN_SECONDS`，每次失败翻倍，上限 1 小时）；当所有端点都在冷却时，复用最快恢复的那个。全局 `HTTP_PROXY`/`HTTPS_PROXY` 会被忽略。
 
 ### 🏗️ 项目结构
 

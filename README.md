@@ -13,6 +13,7 @@ A lightweight API key management and rotation service designed to provide a simp
 - 📊 **Management Interface**: Modern Vue3-based web management interface with bilingual support (English/Chinese)
 - 🔒 **Secure Authentication**: JWT token authentication and proxy key verification
 - 🏗️ **Flexible Architecture**: Supports SQLite/MySQL databases and memory/Redis caching
+- 🛰️ **Egress IP Pool**: Route upstream traffic through multiple HTTP CONNECT proxies (for example WireGuard egress VMs); requests round-robin across the pool with sticky per-key affinity and automatic cooldown of a failing egress IP
 
 ## 🚀 Interface Abstraction Architecture + Optimized Builds
 
@@ -105,8 +106,8 @@ docker-compose -f docker-compose.enterprise.yml up -d
 | `GLOBAL_PROXY_KEYS` | Global proxy keys, comma-separated. | (empty) | `key1,key2` |
 | `PROXY_TIMEOUT` | Upstream response-header timeout in seconds. Non-stream response bodies are also closed if idle for this long; SSE/LLM stream bodies are exempt. | `30` | `60` |
 | `EGRESS_ENABLED` | Route upstream requests through an explicit egress proxy pool instead of connecting directly. A global `HTTP_PROXY`/`HTTPS_PROXY` is ignored. | `false` | `true` |
-| `EGRESS_ENDPOINTS` | HTTP CONNECT proxy endpoints. JSON array (`[{"id":"oci","url":"http://172.17.0.1:18160"}]`) or shorthand (`oci=http://172.17.0.1:18160,other=http://...`). | (empty) | `http://172.17.0.1:18160` |
-| `EGRESS_STICKY_SECONDS` | How long a key keeps the same egress endpoint before the selector may move it. | `900` | `1800` |
+| `EGRESS_ENDPOINTS` | HTTP CONNECT proxy endpoints. JSON array (`[{"id":"oci","url":"http://172.17.0.1:18160"}]`) or shorthand (`oci=http://172.17.0.1:18160,other=http://...`). Requests round-robin across the pool; see the egress selection note below. | (empty) | `http://172.17.0.1:18160` |
+| `EGRESS_STICKY_SECONDS` | How long a key keeps the same egress endpoint before the round-robin selector may move it. `0` disables the affinity. | `900` | `1800` |
 | `EGRESS_COOLDOWN_SECONDS` | Base cooldown for an egress endpoint after a network error or 403 (doubles per failure, capped at 1h). | `300` | `600` |
 | `EGRESS_COOLDOWN_ON_429` | Also cool an egress endpoint on upstream 429s. Usually off: 429 is key/account scoped, not IP scoped. | `false` | `true` |
 | `KEY_COOLDOWN_SECONDS` | How long a key is deprioritized after the upstream returns 429. A `Retry-After` from the upstream wins over this. `0` disables cooldown. | `60` | `120` |
@@ -134,6 +135,8 @@ docker-compose -f docker-compose.enterprise.yml up -d
 | `REDIS_PORT` | Redis port. | | `6379` |
 | `REDIS_PASSWORD` | Redis password. | | (empty) |
 | `REDIS_URL` | Redis connection string (priority). | | `redis://...` |
+
+> **Egress selection.** With `EGRESS_ENABLED=true`, the selector starts scanning from a rotating index and picks the endpoint with the fewest in-flight requests, so sequential requests fan out across the pool while an overlapping burst still balances one-per-endpoint. Within `EGRESS_STICKY_SECONDS` a key keeps the endpoint it used, so a single session does not hop IPs mid-flight. A network error or `403` cools that endpoint (`EGRESS_COOLDOWN_SECONDS`, doubling per failure, capped at 1h); when every endpoint is cooling, the one that recovers soonest is reused. A global `HTTP_PROXY`/`HTTPS_PROXY` is deliberately ignored.
 
 ### 🏗️ Project Structure
 
