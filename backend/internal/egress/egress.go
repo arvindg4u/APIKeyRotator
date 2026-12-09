@@ -122,6 +122,12 @@ func (m *Manager) Enabled() bool {
 
 // Pick chooses an endpoint for an affinity key (usually provider + hashed key).
 // It returns nil when egress is disabled, which means "connect directly".
+//
+// Selection is least-in-flight first (so overlapping requests spread across the
+// pool) with a round-robin starting point (so sequential requests, where every
+// endpoint has the same in-flight count, still fan out instead of always riding
+// the first endpoint). A key with a live sticky affinity is pinned to the same
+// endpoint until the affinity window expires.
 func (m *Manager) Pick(key string) *Endpoint {
 	if m == nil || !m.enabled {
 		return nil
@@ -144,9 +150,19 @@ func (m *Manager) Pick(key string) *Endpoint {
 		}
 	}
 
+	// Rotate the starting index so ties on in-flight count resolve to a
+	// different endpoint each pick. Without this, an idle or sequential pool
+	// always returns endpoints[0] and the other egress IPs go unused.
+	n := len(m.endpoints)
+	start := 0
+	if n > 0 {
+		start = int(m.rr % uint64(n))
+	}
+
 	var best *Endpoint
 	var cooling *Endpoint
-	for _, ep := range m.endpoints {
+	for i := 0; i < n; i++ {
+		ep := m.endpoints[(start+i)%n]
 		if ep.cooling(now) {
 			if cooling == nil || ep.cooldownUntil.Before(cooling.cooldownUntil) {
 				cooling = ep
@@ -171,6 +187,7 @@ func (m *Manager) Pick(key string) *Endpoint {
 		return nil
 	}
 
+	m.rr++
 	best.inFlight++
 	if key != "" && m.sticky > 0 {
 		m.affinity[key] = affinityEntry{endpointID: best.ID, expiresAt: now.Add(m.sticky)}

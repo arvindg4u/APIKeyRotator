@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -57,6 +58,52 @@ func TestPickDisabledIsDirect(t *testing.T) {
 	}
 	if ep := m.Pick("key"); ep != nil {
 		t.Fatalf("Pick() = %+v, want nil", ep)
+	}
+}
+
+// TestPickRoundRobinsAcrossEndpoints pins the fix for the "everything rides
+// the first endpoint" bug: with no in-flight contention (the sequential case)
+// successive picks must fan out across the pool instead of always returning
+// endpoints[0].
+func TestPickRoundRobinsAcrossEndpoints(t *testing.T) {
+	m := testManager(t, "a=http://127.0.0.1:1,b=http://127.0.0.1:2,c=http://127.0.0.1:3", 0, 60, false)
+
+	// key "" avoids sticky affinity so the pure selection order is visible.
+	got := make([]string, 0, 6)
+	for i := 0; i < 6; i++ {
+		ep := m.Pick("")
+		if ep == nil {
+			t.Fatal("Pick() = nil")
+		}
+		got = append(got, ep.ID)
+		m.Report(ep, OutcomeSuccess)
+	}
+
+	want := []string{"a", "b", "c", "a", "b", "c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sequential Pick() order = %v, want round-robin %v", got, want)
+	}
+}
+
+// TestPickBalancesConcurrentInFlight guards the other half of Pick: when
+// requests genuinely overlap, the least-in-flight endpoint still wins so the
+// pool spreads a burst one-per-endpoint.
+func TestPickBalancesConcurrentInFlight(t *testing.T) {
+	m := testManager(t, "a=http://127.0.0.1:1,b=http://127.0.0.1:2,c=http://127.0.0.1:3", 60, 60, false)
+
+	// Distinct affinity keys, none reported, so every pick stays in-flight.
+	got := make([]string, 0, 3)
+	for _, k := range []string{"k1", "k2", "k3"} {
+		ep := m.Pick(k)
+		if ep == nil {
+			t.Fatal("Pick() = nil")
+		}
+		got = append(got, ep.ID)
+	}
+
+	want := []string{"a", "b", "c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("in-flight picks = %v, want one of each %v", got, want)
 	}
 }
 
