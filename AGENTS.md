@@ -76,8 +76,9 @@ backend build+vet+test, then frontend build.
   must use the creating key.
 - Cloudflare Worker egress relay: `cloudflare/src/lib/relay.ts` sends upstream calls to
   `METHOD /relay` on `relay-coding`/`relay-arvind.arvindg4u.dpdns.org` (Cloudflare Tunnels to
-  `backend/cmd/relay` on the OCI VMs) when `RELAY_URLS` + `RELAY_SECRET` are set, so the upstream
-  sees the VM IP instead of Cloudflare's shared IPs. Relay choice is sticky per upstream key.
+  `backend/cmd/relay` on the OCI VMs). The egress pool is three paths — Coding, ARVIND and direct
+  Cloudflare (`RELAY_INCLUDE_DIRECT`, default true) — sticky per upstream key, so the upstream sees
+  the VM IPs or Cloudflare's shared IPs. `X-Relay-Error` fails over to the next path.
 - Model listing (`handlers/model_providers.go`, Worker `cloudflare/src/lib/models.ts`) is a
   provider registry keyed by `api_format` (openai_compatible / anthropic_native / gemini_native),
   not a hardcoded `/models`. It resolves the version-aware endpoint, injection headers, page

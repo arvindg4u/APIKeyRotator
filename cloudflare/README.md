@@ -60,11 +60,14 @@ Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave fro
 - Each VM is attached to a Cloudflare Tunnel, exposing the relay at
   `https://relay-coding.arvindg4u.dpdns.org` and
   `https://relay-arvind.arvindg4u.dpdns.org`.
-- Worker config: `RELAY_URLS` (comma-separated, wrangler var) and
-  `RELAY_SECRET` (Worker secret; same value as the VM's
-  `/etc/rotator-relay.env`). Selection is sticky per upstream key (FNV hash of
-  the key), mirroring the Go rotator. `RELAY_FALLBACK_DIRECT=false` fails rather
-  than falling back to a direct Cloudflare-IP fetch when every relay errors.
+- Worker config: `RELAY_URLS` (comma-separated, wrangler var), `RELAY_SECRET`
+  (Worker secret; same value as the VM's `/etc/rotator-relay.env`) and
+  `RELAY_INCLUDE_DIRECT` (default `true`). The egress pool is therefore **three
+  paths**: Coding, ARVIND, and direct Cloudflare. Selection is sticky per
+  upstream key (FNV hash of the key), so keys spread across all three and a key
+  keeps one IP between attempts. A relay that reports its own failure
+  (`X-Relay-Error`) fails over to the next path; `RELAY_FALLBACK_DIRECT=false`
+  drops the final direct attempt when everything throws.
 - The Docker/Go rotator's own egress (wireproxy to the same VMs) is separate and
   unchanged.
 

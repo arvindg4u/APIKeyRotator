@@ -58,27 +58,27 @@ func main() {
 
 	mux.HandleFunc("/relay", func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Relay-Auth")), []byte(secret)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			relayFail(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 
 		raw := r.Header.Get("X-Relay-Target")
 		if raw == "" {
-			http.Error(w, "missing X-Relay-Target", http.StatusBadRequest)
+			relayFail(w, "missing X-Relay-Target", http.StatusBadRequest)
 			return
 		}
 		targetStr, err := url.QueryUnescape(raw)
 		if err != nil {
-			http.Error(w, "bad X-Relay-Target", http.StatusBadRequest)
+			relayFail(w, "bad X-Relay-Target", http.StatusBadRequest)
 			return
 		}
 		target, err := url.Parse(targetStr)
 		if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
-			http.Error(w, "invalid target URL", http.StatusBadRequest)
+			relayFail(w, "invalid target URL", http.StatusBadRequest)
 			return
 		}
 		if !hostAllowed(target.Hostname(), allowHosts) {
-			http.Error(w, "target host not allowed", http.StatusForbidden)
+			relayFail(w, "target host not allowed", http.StatusForbidden)
 			return
 		}
 
@@ -112,6 +112,7 @@ func main() {
 			},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				log.Printf("relay %s %s -> error: %v", r.Method, target.Redacted(), err)
+				w.Header().Set("X-Relay-Error", "upstream")
 				http.Error(w, "relay upstream error", http.StatusBadGateway)
 			},
 		}
@@ -125,6 +126,13 @@ func main() {
 	}
 	log.Printf("relay listening on %s (allow list: %v)", listen, allowHosts)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// relayFail signals a relay-origin failure (not an upstream response) so the
+// Worker can fail over to another egress path.
+func relayFail(w http.ResponseWriter, message string, code int) {
+	w.Header().Set("X-Relay-Error", "relay")
+	http.Error(w, message, code)
 }
 
 func env(key, fallback string) string {

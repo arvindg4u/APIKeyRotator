@@ -20,6 +20,7 @@ export interface Env {
   // must be a Worker secret.
   RELAY_URLS?: string
   RELAY_SECRET?: string
+  RELAY_INCLUDE_DIRECT?: string
   RELAY_FALLBACK_DIRECT?: string
 }
 

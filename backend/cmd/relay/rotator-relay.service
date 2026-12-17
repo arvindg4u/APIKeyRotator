@@ -1,0 +1,13 @@
+[Unit]
+Description=Rotator relay (Worker upstream egress)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/rotator-relay.env
+ExecStart=/usr/local/bin/rotator-relay
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
