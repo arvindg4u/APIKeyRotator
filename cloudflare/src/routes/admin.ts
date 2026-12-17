@@ -4,6 +4,7 @@ import * as db from '../lib/db'
 import { signToken, verifyToken, constantTimeEquals } from '../lib/jwt'
 import { defaultUserAgent, proxyKeys, rotator } from '../lib/env'
 import { apiFormatOf, injectKey } from '../lib/keys'
+import { upstreamFetch } from '../lib/relay'
 import {
   modelsEndpoint,
   staticModelHeaders,
@@ -172,7 +173,7 @@ protectedApp.get('/proxy-configs/:id/models', async (c) => {
 
     try {
       const url = params.toString() ? `${endpoint}?${params}` : endpoint
-      const res = await fetch(url, { headers })
+      const res = await upstreamFetch(c.env, url, { headers })
       if (!res.ok) continue
       const payload = (await res.json().catch(() => null)) as unknown
       const parsed = parseModelPage(payload, format)
@@ -183,7 +184,7 @@ protectedApp.get('/proxy-configs/:id/models', async (c) => {
       // Follow at most two extra pages (page sizes are sent large on purpose).
       for (let page = 1; next && cursorParam && page < 3; page++) {
         params.set(cursorParam, next)
-        const pageRes = await fetch(`${endpoint}?${params}`, { headers })
+        const pageRes = await upstreamFetch(c.env, `${endpoint}?${params}`, { headers })
         if (!pageRes.ok) break
         const pagePayload = (await pageRes.json().catch(() => null)) as unknown
         const pageParsed = parseModelPage(pagePayload, format)

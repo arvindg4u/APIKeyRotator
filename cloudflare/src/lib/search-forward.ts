@@ -2,6 +2,7 @@ import type { Env, ProxyConfig } from './types'
 import { cooldownSettings, defaultUserAgent, rotator } from './env'
 import { classifySearchError } from './ratelimit'
 import { maskKey } from './mask'
+import { upstreamFetch } from './relay'
 
 // Same free-plan budget as the LLM path: at most 45 key attempts per request.
 const MAX_ATTEMPTS = 45
@@ -53,12 +54,12 @@ export async function forwardSearchWithRotation(opts: SearchForwardOptions): Pro
 
     let res: Response
     try {
-      res = await fetch(target.toString(), {
+      res = await upstreamFetch(env, target.toString(), {
         method,
         headers: attemptHeaders,
         body: body && body.byteLength > 0 ? body : undefined,
         redirect: 'manual',
-      })
+      }, key.key_value)
     } catch {
       // Network failure: try the next key.
       continue

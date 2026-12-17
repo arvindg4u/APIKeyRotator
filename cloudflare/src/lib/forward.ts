@@ -3,6 +3,7 @@ import { cooldownSettings, defaultUserAgent, rotator } from './env'
 import { apiFormatOf, injectKey } from './keys'
 import { classifyRateLimit, type RateClassification } from './ratelimit'
 import { maskKey } from './mask'
+import { upstreamFetch } from './relay'
 
 const MAX_ATTEMPTS = 45 // Workers Free: 50 subrequests per invocation
 const MAX_ERROR_BODY = 1 << 20
@@ -68,12 +69,12 @@ export async function forwardWithRotation(opts: ForwardOptions): Promise<Respons
 
     let res: Response
     try {
-      res = await fetch(url.toString(), {
+      res = await upstreamFetch(env, url.toString(), {
         method,
         headers: attemptHeaders,
         body: body && body.byteLength > 0 ? body : undefined,
         redirect: 'manual',
-      })
+      }, key.key_value)
     } catch {
       // Network failure: try the next key.
       continue

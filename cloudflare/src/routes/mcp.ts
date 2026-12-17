@@ -4,6 +4,7 @@ import { getConfigBySlug } from '../lib/db'
 import { cooldownSettings, defaultUserAgent, proxyKeys, rotator } from '../lib/env'
 import { constantTimeEquals } from '../lib/jwt'
 import { classifySearchError } from '../lib/ratelimit'
+import { upstreamFetch } from '../lib/relay'
 
 // Official Tavily MCP tools, served over the MCP Streamable HTTP transport
 // (JSON-RPC 2.0 over POST, application/json responses). Each tool call is
@@ -66,7 +67,7 @@ async function callTavily(
 
     let res: Response
     try {
-      res = await fetch(url, { method, headers, body: body ?? undefined, redirect: 'manual' })
+      res = await upstreamFetch(env, url, { method, headers, body: body ?? undefined, redirect: 'manual' }, key.key_value)
     } catch {
       continue
     }
@@ -111,7 +112,7 @@ async function callTavilyWithKey(
     Authorization: `Bearer ${key}`,
   })
   try {
-    const res = await fetch(url, { method, headers, body: body ?? undefined, redirect: 'manual' })
+    const res = await upstreamFetch(env, url, { method, headers, body: body ?? undefined, redirect: 'manual' })
     const text = (await res.text().catch(() => '')).slice(0, MAX_BODY)
     return { status: res.status, text }
   } catch (error) {

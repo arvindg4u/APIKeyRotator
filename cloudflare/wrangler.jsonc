@@ -9,7 +9,8 @@
   "compatibility_date": "2026-11-15",
   "observability": { "enabled": true },
   "vars": {
-    "PROXY_PUBLIC_BASE_URL": "https://api-key-rotator.rvndkaswan.workers.dev"
+    "PROXY_PUBLIC_BASE_URL": "https://api-key-rotator.rvndkaswan.workers.dev",
+    "RELAY_URLS": "https://relay-coding.arvindg4u.dpdns.org,https://relay-arvind.arvindg4u.dpdns.org"
   },
   "assets": {
     "directory": "../frontend/dist",

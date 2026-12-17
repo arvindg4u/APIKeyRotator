@@ -74,6 +74,10 @@ backend build+vet+test, then frontend build.
   credits → `MarkExhausted` (`SEARCH_EXHAUSTED_COOLDOWN_SECONDS`, default 24h); `429/434` transient;
   `401/403` bad key; `400/422` passed through. `tavily_research` is account-scoped — every poll
   must use the creating key.
+- Cloudflare Worker egress relay: `cloudflare/src/lib/relay.ts` sends upstream calls to
+  `METHOD /relay` on `relay-coding`/`relay-arvind.arvindg4u.dpdns.org` (Cloudflare Tunnels to
+  `backend/cmd/relay` on the OCI VMs) when `RELAY_URLS` + `RELAY_SECRET` are set, so the upstream
+  sees the VM IP instead of Cloudflare's shared IPs. Relay choice is sticky per upstream key.
 - Model listing (`handlers/model_providers.go`, Worker `cloudflare/src/lib/models.ts`) is a
   provider registry keyed by `api_format` (openai_compatible / anthropic_native / gemini_native),
   not a hardcoded `/models`. It resolves the version-aware endpoint, injection headers, page

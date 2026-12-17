@@ -49,6 +49,25 @@ It serves the official Tavily tools over MCP Streamable HTTP (protocol `2025-06-
 The local Docker deployment is untouched; this is a parallel deployment with its own
 D1 database and its own copy of the proxy configs/keys.
 
+## Egress relays (Worker egress IP diversity)
+
+Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave from Cloudflare's shared IP ranges. When an upstream rate-limits that network there is no other IP to switch to. The Worker therefore routes upstream calls (`/llm`, `/proxy`, `/search`, `/mcp`, admin model listing) through an **authenticated relay running on our own VMs**, so the upstream sees the VM's IP.
+
+- Relay: `backend/cmd/relay` — `METHOD /relay` with `X-Relay-Auth: <secret>` and
+  `X-Relay-Target: <encodeURIComponent(full target URL)>`; it dials the target
+  from the VM and streams the response back (SSE-safe). Listens on
+  `127.0.0.1:18180`; never exposed directly.
+- Each VM is attached to a Cloudflare Tunnel, exposing the relay at
+  `https://relay-coding.arvindg4u.dpdns.org` and
+  `https://relay-arvind.arvindg4u.dpdns.org`.
+- Worker config: `RELAY_URLS` (comma-separated, wrangler var) and
+  `RELAY_SECRET` (Worker secret; same value as the VM's
+  `/etc/rotator-relay.env`). Selection is sticky per upstream key (FNV hash of
+  the key), mirroring the Go rotator. `RELAY_FALLBACK_DIRECT=false` fails rather
+  than falling back to a direct Cloudflare-IP fetch when every relay errors.
+- The Docker/Go rotator's own egress (wireproxy to the same VMs) is separate and
+  unchanged.
+
 ## Free-plan constraints this design respects
 
 - 10 ms CPU per request → the proxy **buffers the body but never parses it**; no format
@@ -56,7 +75,7 @@ D1 database and its own copy of the proxy configs/keys.
 - 50 subrequests per invocation → at most 45 key attempts per request.
 - 100,000 requests/day per account.
 - D1: 500 MB per database, 2 MB per row.
-- Egress uses Cloudflare's shared IPs (not a dedicated IP).
+- Egress uses Cloudflare's shared IPs by default; upstream calls can be routed through the VM relays (`RELAY_URLS` / `RELAY_SECRET`) so they leave from our own VM IPs.
 
 ## First-time setup
 

@@ -15,6 +15,12 @@ export interface Env {
   FREE_TIER_COOLDOWN_SECONDS?: string
   FREE_TIER_MAX_COOLDOWN_SECONDS?: string
   SEARCH_EXHAUSTED_COOLDOWN_SECONDS?: string
+
+  // Egress relay (see lib/relay.ts). RELAY_URLS is public config; RELAY_SECRET
+  // must be a Worker secret.
+  RELAY_URLS?: string
+  RELAY_SECRET?: string
+  RELAY_FALLBACK_DIRECT?: string
 }
 
 export interface APIKey {
