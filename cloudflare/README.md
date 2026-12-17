@@ -67,7 +67,9 @@ Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave fro
   upstream key (FNV hash of the key), so keys spread across all three and a key
   keeps one IP between attempts. A relay that reports its own failure
   (`X-Relay-Error`) fails over to the next path; `RELAY_FALLBACK_DIRECT=false`
-  drops the final direct attempt when everything throws.
+  drops the final direct attempt when everything throws. The forwarding headers
+  (`X-Forwarded-For`, `CF-Connecting-IP`, …) are stripped for every path so the
+  caller's address is never leaked upstream.
 - The Docker/Go rotator's own egress (wireproxy to the same VMs) is separate and
   unchanged.
 

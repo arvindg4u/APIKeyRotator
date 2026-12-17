@@ -96,8 +96,9 @@ export async function upstreamFetch(
     return fetch(url, init)
   }
 
-  const relayHeaders = new Headers(init.headers)
-  for (const name of HOP_BY_HOP) relayHeaders.delete(name)
+  const baseHeaders = new Headers(init.headers)
+  for (const name of HOP_BY_HOP) baseHeaders.delete(name)
+  const relayHeaders = new Headers(baseHeaders)
   relayHeaders.set('X-Relay-Auth', env.RELAY_SECRET || '')
   relayHeaders.set('X-Relay-Target', encodeURIComponent(url))
 
@@ -105,7 +106,9 @@ export async function upstreamFetch(
   for (const egress of ordered(pool, affinity)) {
     if (egress.kind === 'direct') {
       try {
-        return await fetch(url, init)
+        // Use the filtered headers here too: never leak the caller's
+        // X-Forwarded-For / CF-Connecting-IP to the upstream.
+        return await fetch(url, { ...init, headers: baseHeaders })
       } catch (err) {
         lastError = err
         continue
@@ -132,7 +135,7 @@ export async function upstreamFetch(
   }
 
   if ((env.RELAY_FALLBACK_DIRECT ?? 'true') !== 'false') {
-    return fetch(url, init)
+    return fetch(url, { ...init, headers: baseHeaders })
   }
   throw lastError ?? new Error('all egress paths failed')
 }
