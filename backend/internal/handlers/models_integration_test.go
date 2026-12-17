@@ -234,12 +234,12 @@ func TestListConfigModelsAnthropicUsesVersionHeaderAndCursor(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	var mu sync.Mutex
-	var paths, versions, apiKeys, afterIDs, limits []string
+	var paths, versions, authHeaders, afterIDs, limits []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		paths = append(paths, r.URL.Path)
 		versions = append(versions, r.Header.Get("anthropic-version"))
-		apiKeys = append(apiKeys, r.Header.Get("x-api-key"))
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
 		afterIDs = append(afterIDs, r.URL.Query().Get("after_id"))
 		limits = append(limits, r.URL.Query().Get("limit"))
 		mu.Unlock()
@@ -302,9 +302,9 @@ func TestListConfigModelsAnthropicUsesVersionHeaderAndCursor(t *testing.T) {
 			t.Errorf("anthropic-version header missing")
 		}
 	}
-	for _, k := range apiKeys {
-		if k != "sk-ant" {
-			t.Errorf("x-api-key = %q, want sk-ant", k)
+	for _, k := range authHeaders {
+		if k != "Bearer sk-ant" {
+			t.Errorf("Authorization = %q, want %q", k, "Bearer sk-ant")
 		}
 	}
 	for _, l := range limits {

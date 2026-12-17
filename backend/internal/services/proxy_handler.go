@@ -145,7 +145,11 @@ func ResolveUpstreamKeyTarget(proxyConfig *models.ProxyConfig, apiFormat string)
 		keyName = "x-goog-api-key"
 		keyLocation = "header"
 	case "anthropic_native":
-		keyName = "x-api-key"
+		// Anthropic documents Authorization: Bearer as the primary header and
+		// x-api-key as the legacy fallback; Bearer also works with
+		// Anthropic-compatible gateways. x-api-key is still available by setting
+		// api_key_name explicitly on the config.
+		keyName = "Authorization"
 		keyLocation = "header"
 	case "openai_compatible":
 		keyName = "Authorization"

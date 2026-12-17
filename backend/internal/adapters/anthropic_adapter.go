@@ -66,7 +66,7 @@ func (a *AnthropicAdapter) ProcessRequest() (*services.TargetRequest, error) {
 	if a.proxyConfig.TargetBaseURL != nil {
 		baseURL = strings.TrimSuffix(*a.proxyConfig.TargetBaseURL, "/")
 	}
-	finalURL := fmt.Sprintf("%s/%s", baseURL, a.action)
+	finalURL := joinUpstreamURL(baseURL, a.action)
 
 	params := make(map[string]string)
 	for key, values := range a.c.Request.URL.Query() {

@@ -64,7 +64,7 @@ func (a *GeminiAdapter) ProcessRequest() (*services.TargetRequest, error) {
 	if a.proxyConfig.TargetBaseURL != nil {
 		baseURL = strings.TrimSuffix(*a.proxyConfig.TargetBaseURL, "/")
 	}
-	finalURL := fmt.Sprintf("%s/%s", baseURL, a.action)
+	finalURL := joinUpstreamURL(baseURL, a.action)
 
 	// 读取请求体
 	body, err := io.ReadAll(a.c.Request.Body)

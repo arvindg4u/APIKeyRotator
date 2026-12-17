@@ -52,8 +52,10 @@ backend build+vet+test, then frontend build.
   dependency.
 - Key rotation (`services/key_rotator.go`): the upstream key is injected **once per attempt** by
   `InjectUpstreamKey` (adapters must not inject it). Injection sends `Bearer <key>` when the
-  target header is `Authorization` (openai_compatible default and any `api_key_name=Authorization`
-  dialect), the raw key otherwise (`anthropic_native` `x-api-key`, `gemini_native` `x-goog-api-key`).
+  target header is `Authorization` (openai_compatible and now anthropic_native defaults — Anthropic
+  documents Bearer as primary), the raw key otherwise (`gemini_native` `x-goog-api-key`, or
+  `anthropic_native` when a config pins `api_key_name=x-api-key`). All dialects join base+action with
+  `adapters.joinUpstreamURL`, which drops a doubled `/v1`|`/v1beta`.
   `Next(tried)` never repeats a key within one
   request. A 429 only deprioritises a key (it is not disabled). `ClassifyRateLimit` separates
   transient 429s from `free_tier_limit_reached`, which gets a long cooldown to the parsed reset

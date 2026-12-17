@@ -81,8 +81,8 @@ func TestLLMProxyRedactsClientCredentialsForEveryFormat(t *testing.T) {
 			authHeader:     "x-api-key",
 			authValue:      "proxy-secret",
 			body:           `{}`,
-			upstreamHeader: "x-api-key",
-			upstreamValue:  "upstream-key",
+			upstreamHeader: "Authorization",
+			upstreamValue:  "Bearer upstream-key",
 		},
 		{
 			name:           "gemini",

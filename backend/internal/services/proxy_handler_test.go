@@ -33,6 +33,24 @@ func TestActiveAPIKeys(t *testing.T) {
 	}
 }
 
+func TestResolveUpstreamKeyTargetDefaults(t *testing.T) {
+	cases := []struct {
+		apiFormat string
+		wantName  string
+	}{
+		{"openai_compatible", "Authorization"},
+		{"anthropic_native", "Authorization"},
+		{"gemini_native", "x-goog-api-key"},
+	}
+	for _, tc := range cases {
+		name, location := ResolveUpstreamKeyTarget(&models.ProxyConfig{}, tc.apiFormat)
+		if name != tc.wantName || location != "header" {
+			t.Errorf("%s: ResolveUpstreamKeyTarget() = (%q, %q), want (%q, header)",
+				tc.apiFormat, name, location, tc.wantName)
+		}
+	}
+}
+
 func TestIsRetryableStatus(t *testing.T) {
 	retryable := []int{
 		http.StatusTooManyRequests, // 429: rate limited / quota exhausted
@@ -116,6 +134,14 @@ func TestInjectUpstreamKey(t *testing.T) {
 				Headers: map[string]string{"Authorization": "Bearer old-key"},
 			},
 			wantHeaders: map[string]string{"Authorization": "Bearer new-key"},
+		},
+		{
+			name:      "anthropic default header is Authorization Bearer",
+			apiFormat: "anthropic_native",
+			target:    &TargetRequest{},
+			wantHeaders: map[string]string{
+				"Authorization": "Bearer new-key",
+			},
 		},
 		{
 			name:        "gemini Authorization header uses Bearer",
