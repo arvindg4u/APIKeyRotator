@@ -69,6 +69,11 @@ backend build+vet+test, then frontend build.
   credits → `MarkExhausted` (`SEARCH_EXHAUSTED_COOLDOWN_SECONDS`, default 24h); `429/434` transient;
   `401/403` bad key; `400/422` passed through. `tavily_research` is account-scoped — every poll
   must use the creating key.
+- Model listing (`handlers/model_providers.go`, Worker `cloudflare/src/lib/models.ts`) is a
+  provider registry keyed by `api_format` (openai_compatible / anthropic_native / gemini_native),
+  not a hardcoded `/models`. It resolves the version-aware endpoint, injection headers, page
+  size, pagination cursor and response shape per dialect. Add a provider instead of editing the
+  handler.
 - Egress (`internal/egress/`, `EGRESS_*`) is off by default and deliberately ignores a global
   `HTTP_PROXY`/`HTTPS_PROXY`. Selection is round-robin from a rotating index with least-in-flight as
   the tie-break, then sticky per key for `EGRESS_STICKY_SECONDS` — do not "simplify" it back to

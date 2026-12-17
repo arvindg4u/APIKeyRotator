@@ -4,6 +4,14 @@ import * as db from '../lib/db'
 import { signToken, verifyToken, constantTimeEquals } from '../lib/jwt'
 import { defaultUserAgent, proxyKeys, rotator } from '../lib/env'
 import { apiFormatOf, injectKey } from '../lib/keys'
+import {
+  modelsEndpoint,
+  staticModelHeaders,
+  defaultModelParams,
+  modelCursorParam,
+  parseModelPage,
+  type ModelInfo,
+} from '../lib/models'
 
 const BOOT = Date.now()
 
@@ -131,6 +139,9 @@ protectedApp.delete('/keys/:keyID', async (c) => {
 })
 
 // Upstream model list, using the config's key pool (rotates past rejected keys).
+// The endpoint, static headers, page size, pagination cursor and response shape
+// are provider-specific (see lib/models.ts), so Anthropic / Gemini / any
+// OpenAI-compatible gateway all work without special-casing here.
 protectedApp.get('/proxy-configs/:id/models', async (c) => {
   const id = Number(c.req.param('id'))
   const config = await db.getConfigById(c.env.DB, id)
@@ -138,36 +149,58 @@ protectedApp.get('/proxy-configs/:id/models', async (c) => {
   if (!config.config_type.toLowerCase().includes('llm')) {
     return c.json({ error: 'Model listing is only available for LLM services' }, 400)
   }
-  const base = (config.target_base_url || '').trim().replace(/\/+$/, '')
-  if (!base) return c.json({ error: 'target base URL is not configured' }, 400)
+
+  const format = apiFormatOf(config)
+  const endpoint = modelsEndpoint(config.target_base_url || '', format)
+  if (!endpoint) return c.json({ error: 'target base URL is not configured' }, 400)
 
   const keys = (config.api_keys ?? []).filter((k) => k.is_active)
   if (!keys.length) return c.json({ error: 'no active API keys for this service' }, 400)
 
   const rpc = rotator(c.env, config.slug)
-  const format = apiFormatOf(config)
   const tried: number[] = []
+  const cursorParam = modelCursorParam(format)
   for (let attempt = 0; attempt < Math.min(6, keys.length); attempt++) {
     const pick = await rpc.next(keys.map((k) => k.id), tried)
     if (!pick) break
     tried.push(pick.id)
     const key = keys.find((k) => k.id === pick.id)!
     const headers = new Headers({ Accept: 'application/json', 'User-Agent': defaultUserAgent(c.env) })
-    const params = new URLSearchParams()
-    if (format === 'anthropic_native') headers.set('anthropic-version', '2023-06-01')
+    for (const [name, value] of Object.entries(staticModelHeaders(format))) headers.set(name, value)
+    const params = new URLSearchParams(defaultModelParams(format))
     if (!injectKey(headers, params, config, format, key.key_value)) break
-    const url = params.toString() ? `${base}/models?${params}` : `${base}/models`
+
     try {
+      const url = params.toString() ? `${endpoint}?${params}` : endpoint
       const res = await fetch(url, { headers })
-      if (res.ok) {
-        const payload = (await res.json().catch(() => null)) as { data?: Array<{ id?: string; name?: string }> } | null
-        const list = (payload?.data ?? []).map((m) => ({
-          id: String(m.id ?? ''),
-          name: String(m.name ?? m.id ?? ''),
-          context_window: null as number | null,
-        }))
-        return c.json(list)
+      if (!res.ok) continue
+      const payload = (await res.json().catch(() => null)) as unknown
+      const parsed = parseModelPage(payload, format)
+      if (!parsed) return c.json({ error: 'Upstream response did not contain a model list' }, 502)
+
+      let models = parsed.models
+      let next = parsed.next
+      // Follow at most two extra pages (page sizes are sent large on purpose).
+      for (let page = 1; next && cursorParam && page < 3; page++) {
+        params.set(cursorParam, next)
+        const pageRes = await fetch(`${endpoint}?${params}`, { headers })
+        if (!pageRes.ok) break
+        const pagePayload = (await pageRes.json().catch(() => null)) as unknown
+        const pageParsed = parseModelPage(pagePayload, format)
+        if (!pageParsed) break
+        models = models.concat(pageParsed.models)
+        next = pageParsed.next
       }
+
+      const seen = new Set<string>()
+      const unique: ModelInfo[] = []
+      for (const m of models) {
+        if (m.id && !seen.has(m.id)) {
+          seen.add(m.id)
+          unique.push(m)
+        }
+      }
+      return c.json(unique)
     } catch {
       /* try next key */
     }

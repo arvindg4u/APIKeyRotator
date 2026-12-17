@@ -1,8 +1,7 @@
 package handlers
 
 import (
-	"bytes"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +28,13 @@ type ModelInfo struct {
 
 // maxModelListBody 限制上游模型列表响应体的读取长度, 避免异常上游把内存打爆。
 const maxModelListBody = 8 << 20 // 8 MiB
+
+// maxModelPages 是翻页的安全上限, 防止上游给出一个永不结束的 cursor 时无限循环。
+const maxModelPages = 20
+
+// errModelListParse 表示上游返回了内容但无法解析成模型列表。
+// 这不是 Key 的问题, 不应该换 Key 重试。
+var errModelListParse = errors.New("model list parse error")
 
 // ListConfigModels 处理 GET /admin/proxy-configs/:id/models。
 // 它用该 LLM 代理配置的 Key 池, 向上游提供商的模型列表接口拉取模型清单。
@@ -63,33 +69,34 @@ func (h *ManagementHandler) ListConfigModels(c *gin.Context) {
 	c.JSON(http.StatusOK, list)
 }
 
-// fetchUpstreamModels 用配置的 Key 池请求上游模型列表接口, 失败时按 Key 轮换重试。
-func (h *ManagementHandler) fetchUpstreamModels(proxyConfig *models.ProxyConfig) ([]ModelInfo, error) {
-	apiFormat := "openai_compatible"
+// resolveAPIFormat 返回配置的 api_format, 缺省为 openai_compatible。
+func resolveAPIFormat(proxyConfig *models.ProxyConfig) string {
 	if proxyConfig.APIFormat != nil && strings.TrimSpace(*proxyConfig.APIFormat) != "" {
-		apiFormat = strings.TrimSpace(*proxyConfig.APIFormat)
+		return strings.TrimSpace(*proxyConfig.APIFormat)
 	}
+	return "openai_compatible"
+}
+
+// fetchUpstreamModels 用配置的 Key 池请求上游模型列表接口, 失败时按 Key 轮换重试。
+// 具体端点、所需请求头、分页方式和响应形状由 modelProvider 决定, 因此新增提供商
+// 只需要在 model_providers.go 里加一个实现, 不需要改这里。
+func (h *ManagementHandler) fetchUpstreamModels(proxyConfig *models.ProxyConfig) ([]ModelInfo, error) {
+	apiFormat := resolveAPIFormat(proxyConfig)
 
 	if len(services.ActiveAPIKeys(proxyConfig)) == 0 {
 		return nil, fmt.Errorf("no active API keys for this service")
 	}
 
-	targetURL, err := modelsURL(proxyConfig)
+	provider := modelProviderFor(apiFormat)
+
+	base := ""
+	if proxyConfig.TargetBaseURL != nil {
+		base = *proxyConfig.TargetBaseURL
+	}
+	modelsEndpoint, err := provider.ModelsURL(base)
 	if err != nil {
 		return nil, err
 	}
-
-	target := &services.TargetRequest{
-		Method:  http.MethodGet,
-		URL:     targetURL,
-		Headers: map[string]string{"Accept": "application/json"},
-		Params:  map[string]string{},
-	}
-	// Anthropic 的接口要求带上 API 版本头, 这与具体 Key 无关。
-	if apiFormat == "anthropic_native" {
-		target.Headers["anthropic-version"] = "2023-06-01"
-	}
-	services.ApplyUpstreamHeaders(target, proxyConfig, h.cfg)
 
 	// 没有配置 Key 注入位置时无法调用上游, 直接报错而不是发一个必然 401 的请求。
 	keyName, keyLocation := services.ResolveUpstreamKeyTarget(proxyConfig, apiFormat)
@@ -112,33 +119,45 @@ func (h *ManagementHandler) fetchUpstreamModels(proxyConfig *models.ProxyConfig)
 		}
 		tried[selected.KeyValue] = true
 
+		// 每次尝试都重建请求对象: 上一次失败的 Key 可能已经写进了请求头/查询参数。
+		target := &services.TargetRequest{
+			Method:  http.MethodGet,
+			URL:     modelsEndpoint,
+			Headers: map[string]string{"Accept": "application/json"},
+			Params:  map[string]string{},
+		}
+		for name, value := range provider.Headers() {
+			target.Headers[name] = value
+		}
+		for name, value := range provider.DefaultParams() {
+			target.Params[name] = value
+		}
+		services.ApplyUpstreamHeaders(target, proxyConfig, h.cfg)
 		services.InjectUpstreamKey(target, proxyConfig, apiFormat, selected.KeyValue)
 
 		ep := h.egress.Pick(egress.AffinityKey(proxyConfig.Slug, selected.KeyValue))
 		client := newUpstreamHTTPClient(h.cfg.ProxyTimeout, ep.ProxyURL())
 
-		body, status, err := doUpstreamModelRequest(client, target, h.cfg.ProxyTimeout)
+		list, status, body, err := h.fetchModelPages(client, provider, target, ep)
 		if err != nil {
-			h.egress.Report(ep, egress.OutcomeNetworkError)
+			if errors.Is(err, errModelListParse) {
+				// 上游确实响应了, 只是形状不认识: 换 Key 也修不好。
+				return nil, err
+			}
 			logger.Warningf("Model list for '%s': request failed for key %s: %v",
 				proxyConfig.Slug, utils.MaskAPIKeyDefault(selected.KeyValue), err)
 			lastErr = err
 			continue
 		}
-		h.egress.Report(ep, egressOutcome(status))
 
 		if status >= 200 && status < 300 {
-			parsed, perr := parseModelsResponse(body)
-			if perr != nil {
-				return nil, fmt.Errorf("failed to parse upstream model list: %w", perr)
-			}
-			return parsed, nil
+			return list, nil
 		}
 
+		if status == http.StatusTooManyRequests {
+			markUpstreamRateLimited(rotator, proxyConfig.ID, proxyConfig.Slug, selected.KeyValue, nil, body)
+		}
 		if services.IsRetryableStatus(status) {
-			if status == http.StatusTooManyRequests {
-				markUpstreamRateLimited(rotator, proxyConfig.ID, proxyConfig.Slug, selected.KeyValue, nil, body)
-			}
 			lastErr = fmt.Errorf("upstream returned %d: %s", status, truncateForLog(body, 256))
 			logger.Warningf("Model list for '%s': upstream returned %d for key %s, trying next key",
 				proxyConfig.Slug, status, utils.MaskAPIKeyDefault(selected.KeyValue))
@@ -149,16 +168,45 @@ func (h *ManagementHandler) fetchUpstreamModels(proxyConfig *models.ProxyConfig)
 	}
 }
 
-// modelsURL 根据 LLM 配置的 Base URL 推导出模型列表接口地址。
-func modelsURL(proxyConfig *models.ProxyConfig) (string, error) {
-	base := ""
-	if proxyConfig.TargetBaseURL != nil {
-		base = strings.TrimSuffix(strings.TrimSpace(*proxyConfig.TargetBaseURL), "/")
+// fetchModelPages 用同一个 Key 拉取所有分页, 返回合并去重后的模型清单。
+// status 为最后一次上游状态码; 网络错误通过 error 返回, 非 2xx 通过 status/body 返回。
+func (h *ManagementHandler) fetchModelPages(client *http.Client, provider modelProvider, target *services.TargetRequest, ep *egress.Endpoint) ([]ModelInfo, int, []byte, error) {
+	models := make([]ModelInfo, 0)
+	seen := make(map[string]bool)
+	cursorParam := provider.CursorParam()
+
+	for page := 0; page < maxModelPages; page++ {
+		body, status, err := doUpstreamModelRequest(client, target, h.cfg.ProxyTimeout)
+		if err != nil {
+			h.egress.Report(ep, egress.OutcomeNetworkError)
+			return nil, 0, nil, err
+		}
+		h.egress.Report(ep, egressOutcome(status))
+
+		if status < 200 || status >= 300 {
+			return nil, status, body, nil
+		}
+
+		parsed, perr := provider.ParsePage(body)
+		if perr != nil {
+			return nil, status, body, fmt.Errorf("%w: %v", errModelListParse, perr)
+		}
+		for _, m := range parsed.Models {
+			if seen[m.ID] {
+				continue
+			}
+			seen[m.ID] = true
+			models = append(models, m)
+		}
+
+		if cursorParam == "" || parsed.Next == "" {
+			return models, status, body, nil
+		}
+		target.Params[cursorParam] = parsed.Next
 	}
-	if base == "" {
-		return "", fmt.Errorf("target base URL is not configured")
-	}
-	return base + "/models", nil
+
+	// 安全阀: 到达页数上限就返回已经拿到的部分, 不无限翻页。
+	return models, http.StatusOK, nil, nil
 }
 
 // doUpstreamModelRequest 执行单次上游模型列表请求, 返回响应体与状态码。
@@ -197,126 +245,4 @@ func doUpstreamModelRequest(client *http.Client, target *services.TargetRequest,
 	}
 
 	return body, resp.StatusCode, nil
-}
-
-// parseModelsResponse 把各家的模型列表响应规范化成统一的 ModelInfo 列表。
-// 支持的形状:
-//
-//	OpenAI / OpenRouter: {"data":[{"id":"...","context_length":...}]}
-//	Anthropic:           {"data":[{"id":"...","display_name":"..."}]}
-//	Gemini:              {"models":[{"name":"models/...","inputTokenLimit":...}]}
-func parseModelsResponse(body []byte) ([]ModelInfo, error) {
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return nil, fmt.Errorf("empty upstream response")
-	}
-
-	entries, err := extractModelEntries(trimmed)
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]ModelInfo, 0, len(entries))
-	seen := make(map[string]bool)
-	for _, entry := range entries {
-		id := firstString(entry, "id", "model", "slug", "name")
-		if id == "" {
-			continue
-		}
-		// Gemini 返回的是 "models/gemini-2.5-flash", 调用时用去掉前缀的名字。
-		id = strings.TrimPrefix(id, "models/")
-
-		name := firstString(entry, "display_name", "displayName", "display")
-		if name == "" {
-			name = id
-		}
-
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-
-		result = append(result, ModelInfo{
-			ID:            id,
-			Name:          name,
-			ContextWindow: firstContextWindow(entry),
-		})
-	}
-
-	return result, nil
-}
-
-// extractModelEntries 从响应体中取出模型数组, 兼容顶层数组与 {"data":[...]}/{"models":[...]} 包裹。
-func extractModelEntries(trimmed []byte) ([]map[string]interface{}, error) {
-	var entries []map[string]interface{}
-	if err := json.Unmarshal(trimmed, &entries); err == nil {
-		return entries, nil
-	}
-
-	var wrapper map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &wrapper); err != nil {
-		return nil, err
-	}
-
-	for _, key := range []string{"data", "models", "result"} {
-		raw, ok := wrapper[key]
-		if !ok {
-			continue
-		}
-		if err := json.Unmarshal(raw, &entries); err == nil {
-			return entries, nil
-		}
-	}
-
-	return nil, fmt.Errorf("upstream response does not contain a model list")
-}
-
-// firstString 返回给定键中第一个非空字符串。
-func firstString(entry map[string]interface{}, keys ...string) string {
-	for _, key := range keys {
-		value, ok := entry[key]
-		if !ok {
-			continue
-		}
-		if s, ok := value.(string); ok && strings.TrimSpace(s) != "" {
-			return strings.TrimSpace(s)
-		}
-	}
-	return ""
-}
-
-// firstContextWindow 从模型条目里提取上下文窗口 (token 数)。
-// 各家字段名不同, 取不到时返回 nil (前端显示为空)。
-func firstContextWindow(entry map[string]interface{}) *int64 {
-	for _, key := range []string{
-		"context_window", "context_length", "contextWindow", "contextLength",
-		"max_context_length", "max_context_window", "max_input_tokens",
-		"inputTokenLimit", "input_token_limit", "context_size",
-	} {
-		value, ok := entry[key]
-		if !ok {
-			continue
-		}
-		if n, ok := numberValue(value); ok && n > 0 {
-			return &n
-		}
-	}
-	return nil
-}
-
-// numberValue 把 JSON 里的数字 (float64) 或数字字符串转成 int64。
-func numberValue(value interface{}) (int64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return int64(v), true
-	case int64:
-		return v, true
-	case int:
-		return int64(v), true
-	case string:
-		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
-			return n, true
-		}
-	}
-	return 0, false
 }
