@@ -184,7 +184,13 @@ func InjectUpstreamKey(target *TargetRequest, proxyConfig *models.ProxyConfig, a
 		if target.Headers == nil {
 			target.Headers = make(map[string]string)
 		}
-		if apiFormat == "openai_compatible" {
+		// OpenAI-compatible always uses "Bearer <key>". For the other dialects a
+		// custom key header is sent raw (anthropic x-api-key, gemini
+		// x-goog-api-key) — except when the target header is Authorization, which
+		// by convention (and in Anthropic's own docs) carries "Bearer <key>".
+		// This is what lets Anthropic-compatible gateways that authenticate with
+		// Bearer work, not just the native x-api-key.
+		if apiFormat == "openai_compatible" || strings.EqualFold(keyName, "Authorization") {
 			target.Headers[keyName] = fmt.Sprintf("Bearer %s", newKey)
 		} else {
 			target.Headers[keyName] = newKey

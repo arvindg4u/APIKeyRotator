@@ -63,13 +63,13 @@ func TestIsRetryableStatus(t *testing.T) {
 
 func TestInjectUpstreamKey(t *testing.T) {
 	tests := []struct {
-		name         string
-		apiFormat    string
-		keyName      *string
-		keyLocation  *string
-		target       *TargetRequest
-		wantHeaders  map[string]string
-		wantParams   map[string]string
+		name        string
+		apiFormat   string
+		keyName     *string
+		keyLocation *string
+		target      *TargetRequest
+		wantHeaders map[string]string
+		wantParams  map[string]string
 	}{
 		{
 			name:      "openai default header with Bearer prefix",
@@ -106,6 +106,26 @@ func TestInjectUpstreamKey(t *testing.T) {
 				Headers: map[string]string{"x-custom-key": "old-key"},
 			},
 			wantHeaders: map[string]string{"x-custom-key": "new-key"},
+		},
+		{
+			name:        "anthropic Authorization header uses Bearer (compatible gateways)",
+			apiFormat:   "anthropic_native",
+			keyName:     strPtr("Authorization"),
+			keyLocation: strPtr("header"),
+			target: &TargetRequest{
+				Headers: map[string]string{"Authorization": "Bearer old-key"},
+			},
+			wantHeaders: map[string]string{"Authorization": "Bearer new-key"},
+		},
+		{
+			name:        "gemini Authorization header uses Bearer",
+			apiFormat:   "gemini_native",
+			keyName:     strPtr("Authorization"),
+			keyLocation: strPtr("header"),
+			target: &TargetRequest{
+				Headers: map[string]string{"Authorization": "Bearer old-key"},
+			},
+			wantHeaders: map[string]string{"Authorization": "Bearer new-key"},
 		},
 		{
 			name:        "generic header uses raw key",

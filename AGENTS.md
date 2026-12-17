@@ -51,7 +51,10 @@ backend build+vet+test, then frontend build.
 - JWT is implemented with the standard library in `internal/auth/token.go` — do not add a JWT
   dependency.
 - Key rotation (`services/key_rotator.go`): the upstream key is injected **once per attempt** by
-  `InjectUpstreamKey` (adapters must not inject it). `Next(tried)` never repeats a key within one
+  `InjectUpstreamKey` (adapters must not inject it). Injection sends `Bearer <key>` when the
+  target header is `Authorization` (openai_compatible default and any `api_key_name=Authorization`
+  dialect), the raw key otherwise (`anthropic_native` `x-api-key`, `gemini_native` `x-goog-api-key`).
+  `Next(tried)` never repeats a key within one
   request. A 429 only deprioritises a key (it is not disabled). `ClassifyRateLimit` separates
   transient 429s from `free_tier_limit_reached`, which gets a long cooldown to the parsed reset
   time. When all keys fail, the last buffered upstream response is replayed with `Retry-After`.
