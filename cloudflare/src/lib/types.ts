@@ -73,6 +73,9 @@ export interface RotatorSnapshot {
   statuses: Record<string, number>
   rpm: number[]
   cooling: number
+  startedAt: number
+  latencyMsTotal: number
+  latencySamples: number
 }
 
 export interface StoredEvent {

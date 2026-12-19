@@ -27,16 +27,17 @@ export interface SearchForwardOptions {
 // the config's api_format; Tavily expects `Authorization: Bearer <key>`.
 export async function forwardSearchWithRotation(opts: SearchForwardOptions): Promise<Response> {
   const { env, config, method, target, headers, body, executionCtx } = opts
+  const started = Date.now()
+  const rpc = rotator(env, config.slug)
   const activeKeys = (config.api_keys ?? []).filter((k) => k.is_active)
   if (activeKeys.length === 0) {
+    executionCtx.waitUntil(rpc.recordRequest(config.slug, 502, Date.now() - started))
     return Response.json({ detail: 'No active API keys for this search service' }, { status: 502 })
   }
 
-  const rpc = rotator(env, config.slug)
   const ids = activeKeys.map((k) => k.id)
   const tried: number[] = []
   const settings = cooldownSettings(env)
-  const started = Date.now()
 
   let last: { status: number; headers: Headers; body: ArrayBuffer } | null = null
 
@@ -79,6 +80,7 @@ export async function forwardSearchWithRotation(opts: SearchForwardOptions): Pro
 
     if (!classification.retry) {
       // Client errors (400/422) and everything else: return unchanged.
+      executionCtx.waitUntil(rpc.recordRequest(config.slug, res.status, Date.now() - started))
       return new Response(text, { status: res.status, headers: outHeaders })
     }
 
@@ -100,10 +102,12 @@ export async function forwardSearchWithRotation(opts: SearchForwardOptions): Pro
   }
 
   if (last) {
+    executionCtx.waitUntil(rpc.recordRequest(config.slug, last.status, Date.now() - started))
     const outHeaders = new Headers(last.headers)
     if (!outHeaders.has('Retry-After')) outHeaders.set('Retry-After', '60')
     return new Response(last.body, { status: last.status, headers: outHeaders })
   }
 
+  executionCtx.waitUntil(rpc.recordRequest(config.slug, 429, Date.now() - started))
   return Response.json({ detail: 'All search API keys are exhausted, please try again later' }, { status: 429 })
 }

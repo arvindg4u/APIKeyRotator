@@ -19,6 +19,8 @@ interface Stats {
   statuses: Record<string, number>
   rpm: number[]
   rpmMinute: number
+  latencyMsTotal: number
+  latencySamples: number
 }
 
 interface State {
@@ -27,6 +29,10 @@ interface State {
   stats: Stats
   eventCount: number
   logCount: number
+  // Persistent service-start timestamp for this slug. Existing objects that
+  // predate this field keep it undefined; the admin API falls back to the
+  // config's created_at for them so "since" is never a module-load/epoch value.
+  startedAt?: number
 }
 
 const KEY_STATE = 'state'
@@ -37,9 +43,17 @@ function emptyState(): State {
   return {
     counter: 0,
     cooldowns: {},
-    stats: { total: 0, statuses: {}, rpm: new Array(MAX_RPM).fill(0), rpmMinute: 0 },
+    stats: {
+      total: 0,
+      statuses: {},
+      rpm: new Array(MAX_RPM).fill(0),
+      rpmMinute: 0,
+      latencyMsTotal: 0,
+      latencySamples: 0,
+    },
     eventCount: 0,
     logCount: 0,
+    startedAt: Date.now(),
   }
 }
 
@@ -89,6 +103,8 @@ export class Rotator extends DurableObject {
     const state = await this.state()
     state.stats.total += 1
     state.stats.statuses[String(status)] = (state.stats.statuses[String(status)] ?? 0) + 1
+    state.stats.latencyMsTotal = (state.stats.latencyMsTotal ?? 0) + Math.max(0, latencyMs)
+    state.stats.latencySamples = (state.stats.latencySamples ?? 0) + 1
     this.bumpMinute(state)
     await this.putState(state)
 
@@ -119,7 +135,15 @@ export class Rotator extends DurableObject {
     const now = Date.now()
     let cooling = 0
     for (const cd of Object.values(state.cooldowns)) if (cd.until > now) cooling += 1
-    return { total: state.stats.total, statuses: { ...state.stats.statuses }, rpm: [...state.stats.rpm], cooling }
+    return {
+      total: state.stats.total,
+      statuses: { ...state.stats.statuses },
+      rpm: [...state.stats.rpm],
+      cooling,
+      startedAt: state.startedAt ?? 0,
+      latencyMsTotal: state.stats.latencyMsTotal ?? 0,
+      latencySamples: state.stats.latencySamples ?? 0,
+    }
   }
 
   async eventsSince(sinceId: number, limit: number): Promise<StoredEvent[]> {
@@ -133,7 +157,15 @@ export class Rotator extends DurableObject {
   }
 
   private async state(): Promise<State> {
-    return (await this.ctx.storage.get<State>(KEY_STATE)) ?? emptyState()
+    const existing = await this.ctx.storage.get<State>(KEY_STATE)
+    if (!existing) return emptyState()
+    // Forward-compatible migration for states written before latency fields
+    // existed. startedAt is intentionally left undefined for old states so the
+    // admin API can derive "since" from D1's config created_at.
+    if (!existing.stats) existing.stats = emptyState().stats
+    if (typeof existing.stats.latencyMsTotal !== 'number') existing.stats.latencyMsTotal = 0
+    if (typeof existing.stats.latencySamples !== 'number') existing.stats.latencySamples = 0
+    return existing
   }
 
   private async putState(state: State): Promise<void> {

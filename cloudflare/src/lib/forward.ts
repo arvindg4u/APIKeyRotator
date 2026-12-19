@@ -47,17 +47,18 @@ export interface ForwardOptions {
 
 export async function forwardWithRotation(opts: ForwardOptions): Promise<Response> {
   const { env, config, method, target, headers, body, executionCtx } = opts
+  const started = Date.now()
+  const rpc = rotator(env, config.slug)
   const activeKeys = (config.api_keys ?? []).filter((k) => k.is_active)
   if (activeKeys.length === 0) {
+    executionCtx.waitUntil(rpc.recordRequest(config.slug, 502, Date.now() - started))
     return Response.json({ detail: 'No active API keys for this service' }, { status: 502 })
   }
 
   const format = apiFormatOf(config)
-  const rpc = rotator(env, config.slug)
   const ids = activeKeys.map((k) => k.id)
   const tried: number[] = []
   const settings = cooldownSettings(env)
-  const started = Date.now()
 
   let last: { status: number; headers: Headers; body: ArrayBuffer } | null = null
 
@@ -109,11 +110,13 @@ export async function forwardWithRotation(opts: ForwardOptions): Promise<Respons
   }
 
   if (last) {
+    executionCtx.waitUntil(rpc.recordRequest(config.slug, last.status, Date.now() - started))
     const outHeaders = new Headers(last.headers)
     outHeaders.delete('content-length')
     if (!outHeaders.has('Retry-After')) outHeaders.set('Retry-After', '60')
     return new Response(last.body, { status: last.status, headers: outHeaders })
   }
 
+  executionCtx.waitUntil(rpc.recordRequest(config.slug, 429, Date.now() - started))
   return Response.json({ detail: 'All API keys are rate limited, please try again later' }, { status: 429 })
 }

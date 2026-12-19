@@ -1,5 +1,5 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
-import type { Env, ProxyConfig, ProxyConfigInput, StoredEvent, StoredLog } from '../lib/types'
+import type { Env, ProxyConfig, ProxyConfigInput, RotatorSnapshot, StoredEvent, StoredLog } from '../lib/types'
 import * as db from '../lib/db'
 import { signToken, verifyToken, constantTimeEquals } from '../lib/jwt'
 import { defaultUserAgent, proxyKeys, rotator } from '../lib/env'
@@ -14,9 +14,23 @@ import {
   type ModelInfo,
 } from '../lib/models'
 
-const BOOT = Date.now()
-
 export const adminRoutes = new Hono<{ Bindings: Env }>()
+
+function parseConfigCreatedAt(value?: string | null): number {
+  if (!value) return 0
+  const normalized = value.includes(' ') ? value.replace(' ', 'T') : value
+  const parsed = Date.parse(normalized)
+  if (Number.isFinite(parsed)) return parsed
+  const fallback = Date.parse(value)
+  return Number.isFinite(fallback) ? fallback : 0
+}
+
+// Persisted per-DO start time; legacy DO state falls back to the config's
+// D1 created_at instead of module-load epoch (which is 0 in Workers global scope).
+function resolvedStartedAt(cfg: ProxyConfig, snap: RotatorSnapshot): number {
+  if (snap.startedAt > 0) return snap.startedAt
+  return parseConfigCreatedAt(cfg.created_at)
+}
 
 const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const header = c.req.header('Authorization') || ''
@@ -218,6 +232,7 @@ protectedApp.get('/status/overview', async (c) => {
   let coolingKeys = 0
   let totalRequests = 0
   let activeConfigs = 0
+  let earliestStart = 0
   const perConfig = []
 
   for (const cfg of configs) {
@@ -231,12 +246,18 @@ protectedApp.get('/status/overview', async (c) => {
         activeKeys += 1
       }
     }
+    // Read the DO even if the config has no active keys now: its persisted
+    // counters are historical usage and must not disappear from the totals.
+    const snap = await rotator(c.env, cfg.slug).snapshot()
     let cfgCooling = 0
     if (cfgActive > 0) {
-      const snap = await rotator(c.env, cfg.slug).snapshot()
       cfgCooling = snap.cooling
       coolingKeys += snap.cooling
-      totalRequests += snap.total
+    }
+    totalRequests += snap.total
+    const startedAt = resolvedStartedAt(cfg, snap)
+    if (startedAt > 0 && (earliestStart === 0 || startedAt < earliestStart)) {
+      earliestStart = startedAt
     }
     if (cfg.is_active) activeConfigs += 1
     perConfig.push({
@@ -251,11 +272,12 @@ protectedApp.get('/status/overview', async (c) => {
     })
   }
 
+  const since = earliestStart > 0 ? earliestStart : Date.now()
   return c.json({
     status: 'ok',
     time: new Date().toISOString(),
-    started_at: new Date(BOOT).toISOString(),
-    uptime_seconds: Math.floor((Date.now() - BOOT) / 1000),
+    started_at: new Date(since).toISOString(),
+    uptime_seconds: Math.floor((Date.now() - since) / 1000),
     version: 'worker',
     go_version: 'workers',
     cache_type: 'durable-object',
@@ -276,12 +298,20 @@ protectedApp.get('/status/traffic', async (c) => {
   const statusCounts: Record<string, number> = {}
   const rpm = new Array(60).fill(0)
   let total = 0
+  let latencyTotal = 0
+  let latencySamples = 0
+  let earliestStart = 0
   const perSlug = []
 
   for (const cfg of configs) {
-    if (!(cfg.api_keys ?? []).some((k) => k.is_active)) continue
     const snap = await rotator(c.env, cfg.slug).snapshot()
     total += snap.total
+    latencyTotal += snap.latencyMsTotal
+    latencySamples += snap.latencySamples
+    const startedAt = resolvedStartedAt(cfg, snap)
+    if (startedAt > 0 && (earliestStart === 0 || startedAt < earliestStart)) {
+      earliestStart = startedAt
+    }
     let clientErrors = 0
     let serverErrors = 0
     let rateLimited = 0
@@ -299,7 +329,7 @@ protectedApp.get('/status/traffic', async (c) => {
       rate_limited: rateLimited,
       client_errors: clientErrors,
       server_errors: serverErrors,
-      avg_latency_ms: 0,
+      avg_latency_ms: snap.latencySamples > 0 ? Math.round(snap.latencyMsTotal / snap.latencySamples) : 0,
     })
   }
 
@@ -311,11 +341,12 @@ protectedApp.get('/status/traffic', async (c) => {
   }
 
   perSlug.sort((a, b) => (b.requests - a.requests) || a.slug.localeCompare(b.slug))
+  const since = earliestStart > 0 ? earliestStart : Date.now()
 
   return c.json({
-    since: new Date(BOOT).toISOString(),
+    since: new Date(since).toISOString(),
     total_requests: total,
-    avg_latency_ms: 0,
+    avg_latency_ms: latencySamples > 0 ? Math.round(latencyTotal / latencySamples) : 0,
     status_classes: classes,
     status_counts: statusCounts,
     requests_per_minute: rpm,

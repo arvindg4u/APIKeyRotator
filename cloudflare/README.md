@@ -92,7 +92,7 @@ Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave fro
 - **Durable Objects** (`Rotator`, one per slug) store the rotation counter, cooldowns, total request count, and the last 200 events/logs. That storage also persists across deploys.
 - Data appears “wiped” only when the binding changes: a different Worker name, a recreated D1 database/different `database_id`, a renamed/removed Durable Object class, or a destructive migration. Keep the IDs/class names stable and keep migrations additive (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN`).
 - The local Go backend's SQLite DB and the Worker's D1 are **separate databases**. Deploying the Worker does not copy local configs/keys, and restarting the Go container does not copy D1 data. Pick one as the source of truth, or sync explicitly.
-- The Go backend's status page is in-memory and resets on container restart; its configs/keys in SQLite persist. The Worker's status counters/events live in Durable Object storage and survive deploys (events/logs are bounded to the last 200).
+- The Go backend's status page is in-memory and resets on container restart; its configs/keys in SQLite persist. The Worker's status counters/events live in Durable Object storage and survive deploys (events/logs are bounded to the last 200). The Worker's `since`/`started_at` timestamp and request latency totals are also stored in the Durable Object (legacy objects fall back to the config's D1 `created_at`), so they no longer reset to the 1970 epoch after a deploy.
 
 Before a Worker deploy, back up D1 and record counts:
 
