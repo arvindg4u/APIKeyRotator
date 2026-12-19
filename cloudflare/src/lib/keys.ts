@@ -6,6 +6,14 @@ import type { ProxyConfig } from './types'
 // Per-config api_key_name / api_key_location always win.
 
 export function apiFormatOf(config: ProxyConfig): string {
+  // D1/GORM's api_format column default is "openai_compatible", so existing
+  // GENERIC rows can carry that value even though they are plain generic
+  // configs. Only the explicitly supported ElevenLabs preset changes behavior;
+  // everything else with config_type GENERIC must keep raw custom-header
+  // injection (e.g. xi-api-key) instead of OpenAI Bearer.
+  if ((config.config_type || '').toUpperCase() === 'GENERIC') {
+    return (config.api_format || '').trim().toLowerCase() === 'elevenlabs' ? 'elevenlabs' : 'generic'
+  }
   return (config.api_format || 'openai_compatible').trim()
 }
 
@@ -25,6 +33,11 @@ export function resolveKeyTarget(config: ProxyConfig, apiFormat: string): { name
       name = 'Authorization'
       location = 'header'
       break
+    case 'elevenlabs':
+      // ElevenLabs API authentication is the raw xi-api-key header.
+      name = 'xi-api-key'
+      location = 'header'
+      break
   }
 
   const configuredName = config.api_key_name?.trim()
@@ -41,7 +54,9 @@ export function injectKey(headers: Headers, params: URLSearchParams, config: Pro
   const { name, location } = resolveKeyTarget(config, apiFormat)
   if (!name || !location) return false
   if (location === 'header') {
-    headers.set(name, apiFormat === 'openai_compatible' ? `Bearer ${key}` : key)
+    // Match Go services.InjectUpstreamKey: Authorization always gets Bearer;
+    // other custom headers (xi-api-key, x-goog-api-key, x-api-key, ...) stay raw.
+    headers.set(name, apiFormat === 'openai_compatible' || name.toLowerCase() === 'authorization' ? `Bearer ${key}` : key)
     return true
   }
   if (location === 'query') {

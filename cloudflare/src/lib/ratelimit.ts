@@ -1,6 +1,6 @@
 // Port of services.ClassifyRateLimit + parseFreeTierReset (backend/internal/services/rate_limit.go).
 
-export type RateClass = 'free_tier' | 'transient'
+export type RateClass = 'free_tier' | 'transient' | 'credits_exhausted'
 
 export interface RateClassification {
   class: RateClass
@@ -37,8 +37,14 @@ function errorDetails(text: string): ErrorDetails {
   }
 }
 
-export function classifyRateLimit(headers: Headers, bodyText: string): RateClassification {
+export function classifyRateLimit(headers: Headers, bodyText: string, status?: number): RateClassification {
   const { code, type, message } = errorDetails(bodyText)
+  // Account out of credits / payment required (e.g. ElevenLabs 402
+  // insufficient_credits). Rotate to another account and cool this key for a
+  // long, self-healing interval.
+  if (status === 402 || code === 'insufficient_credits' || type === 'payment_required') {
+    return { class: 'credits_exhausted', waitMs: 0 }
+  }
   if (code === 'free_tier_limit_reached' || type === 'free_tier_limit_reached') {
     return { class: 'free_tier', waitMs: parseFreeTierReset(message) }
   }

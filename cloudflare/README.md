@@ -12,6 +12,10 @@ No KV is used anywhere. Configs/keys live in **D1**; rotation state (counter,
 cooldowns, telemetry) lives in the SQLite-backed Durable Object. Both are on the
 Workers Free plan.
 
+## ElevenLabs provider preset
+
+Create a `GENERIC` config with `api_format = "elevenlabs"`, `target_url = "https://api.elevenlabs.io"`, `api_key_location = "header"`, `api_key_name = "xi-api-key"`, and one service-account key per account/workspace. The Worker forwards any method/path (`/proxy/<slug>/v1/...`), injects the raw `xi-api-key`, and rotates on 401/403/429/402. A 402 `insufficient_credits` parks the account for `CREDITS_EXHAUSTED_COOLDOWN_SECONDS` (default 24h).
+
 ## Search rotator (Tavily)
 
 `config_type = "SEARCH"` (provider in `api_format`, default `tavily`). Call the
@@ -81,6 +85,29 @@ Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave fro
 - 100,000 requests/day per account.
 - D1: 500 MB per database, 2 MB per row.
 - Egress uses Cloudflare's shared IPs by default; upstream calls can be routed through the VM relays (`RELAY_URLS` / `RELAY_SECRET`) so they leave from our own VM IPs.
+
+## Data persistence across deployments
+
+- **D1** (`apikeyrotator`, database id `23d98c96-5029-4ee4-9557-1a2c16421e8c`) stores `proxy_configs` and `api_keys`. It persists across `wrangler deploy`; deploying code does not clear it.
+- **Durable Objects** (`Rotator`, one per slug) store the rotation counter, cooldowns, total request count, and the last 200 events/logs. That storage also persists across deploys.
+- Data appears “wiped” only when the binding changes: a different Worker name, a recreated D1 database/different `database_id`, a renamed/removed Durable Object class, or a destructive migration. Keep the IDs/class names stable and keep migrations additive (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ADD COLUMN`).
+- The local Go backend's SQLite DB and the Worker's D1 are **separate databases**. Deploying the Worker does not copy local configs/keys, and restarting the Go container does not copy D1 data. Pick one as the source of truth, or sync explicitly.
+- The Go backend's status page is in-memory and resets on container restart; its configs/keys in SQLite persist. The Worker's status counters/events live in Durable Object storage and survive deploys (events/logs are bounded to the last 200).
+
+Before a Worker deploy, back up D1 and record counts:
+
+```bash
+export CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=...
+mkdir -p /home/ubuntu/backups/cloudflare
+npx wrangler d1 export DB --remote \
+  --output "/home/ubuntu/backups/cloudflare/apikeyrotator-$(date +%Y%m%d-%H%M%S).sql" \
+  --skip-confirmation
+chmod 600 /home/ubuntu/backups/cloudflare/apikeyrotator-*.sql
+npx wrangler d1 execute DB --remote --command \
+  "SELECT (SELECT COUNT(*) FROM proxy_configs) AS configs, (SELECT COUNT(*) FROM api_keys) AS keys"
+```
+
+After deploy, re-run the count query. The numbers must match the pre-deploy values. D1 Time Travel also retains point-in-time recovery for 30 days (`wrangler d1 time-travel info DB`).
 
 ## First-time setup
 

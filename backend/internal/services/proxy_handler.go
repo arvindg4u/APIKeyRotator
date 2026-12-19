@@ -123,10 +123,11 @@ func ActiveAPIKeys(serviceConfig *models.ProxyConfig) []models.APIKey {
 
 // IsRetryableStatus 判断上游状态码是否值得换下一个 Key 重试
 // 429 表示当前 Key 被限流或配额耗尽，401/403 表示当前 Key 无效或被禁用，
-// 这些都是 Key 级别的问题，换 Key 可能成功；其它状态直接返回给客户端
+// 402 表示当前账号额度/付款问题 (例如 ElevenLabs insufficient_credits),
+// 这些都是 Key/账号级别的问题，换 Key 可能成功；其它状态直接返回给客户端
 func IsRetryableStatus(statusCode int) bool {
 	switch statusCode {
-	case http.StatusTooManyRequests, http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusTooManyRequests, http.StatusUnauthorized, http.StatusForbidden, http.StatusPaymentRequired:
 		return true
 	default:
 		return false
@@ -153,6 +154,10 @@ func ResolveUpstreamKeyTarget(proxyConfig *models.ProxyConfig, apiFormat string)
 		keyLocation = "header"
 	case "openai_compatible":
 		keyName = "Authorization"
+		keyLocation = "header"
+	case "elevenlabs":
+		// ElevenLabs API authentication is the raw xi-api-key header.
+		keyName = "xi-api-key"
 		keyLocation = "header"
 	default:
 		// generic: 无默认值，完全依赖数据库配置

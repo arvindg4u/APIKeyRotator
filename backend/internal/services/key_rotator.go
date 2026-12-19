@@ -205,6 +205,41 @@ func (r *KeyRotator) MarkExhausted(configID int32, keyValue string, cooldown tim
 		r.logPrefix, utils.MaskAPIKeyDefault(keyValue), cooldown)
 }
 
+// MarkCreditsExhausted marks a key as out of account credits/payment required
+// (upstream HTTP 402, e.g. ElevenLabs insufficient_credits). The cooldown is
+// timed and self-healing so the credential returns to rotation after a top-up
+// or billing reset. This is distinct from a plain 429 rate limit.
+func (r *KeyRotator) MarkCreditsExhausted(configID int32, keyValue string, cooldown time.Duration) {
+	if !r.cooldownEnabled() {
+		return
+	}
+
+	if cooldown <= 0 {
+		defaultCooldown := config.DefaultCreditsExhaustedCooldownSeconds
+		if r.cfg.CreditsExhaustedCooldownSeconds > 0 {
+			defaultCooldown = r.cfg.CreditsExhaustedCooldownSeconds
+		}
+		cooldown = time.Duration(defaultCooldown) * time.Second
+	}
+	max := time.Duration(r.cfg.CreditsExhaustedMaxCooldownSeconds) * time.Second
+	if max <= 0 {
+		max = time.Duration(config.DefaultCreditsExhaustedMaxCooldownSeconds) * time.Second
+	}
+	if cooldown > max {
+		cooldown = max
+	}
+
+	cacheKey := r.cooldownCacheKey(configID, keyValue)
+	expiresAt := time.Now().Add(cooldown)
+	if err := r.cacheClient.Set(context.Background(), cacheKey, expiresAt.Unix(), cooldown); err != nil {
+		warnCacheFailure(r.logPrefix, "credits-exhausted cooldown write", err)
+	}
+	setFallbackCooldown(cacheKey, expiresAt)
+
+	logger.Warningf("%s: key %s is out of credits/payment required; cooling for %s",
+		r.logPrefix, utils.MaskAPIKeyDefault(keyValue), cooldown)
+}
+
 // ClearCooldown 清除某个 Key 的冷却状态 (例如管理员在后台重新启用了这个 Key)
 func (r *KeyRotator) ClearCooldown(configID int32, keyValue string) {
 	if !r.cooldownEnabled() {

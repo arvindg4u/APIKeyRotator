@@ -43,6 +43,7 @@
         "form": {
             "type": "服务类型",
             "genericApi": "通用API",
+    "elevenlabs": "ElevenLabs",
             "llmApi": "LLM API",
             "searchApi": "搜索 API",
             "provider": "服务商",

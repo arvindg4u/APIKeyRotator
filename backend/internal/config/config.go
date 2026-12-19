@@ -31,6 +31,12 @@ const (
 	DefaultSearchExhaustedCooldownSeconds = 86400 // 24h
 	// DefaultSearchExhaustedMaxCooldownSeconds 单次搜索额度冷却上限 (秒)。
 	DefaultSearchExhaustedMaxCooldownSeconds = 604800 // 7 days
+	// DefaultCreditsExhaustedCooldownSeconds 上游账号额度耗尽 (HTTP 402,
+	// 例如 ElevenLabs insufficient_credits) 后的冷却时长 (秒)。账号可能需要
+	// 充值/账单周期重置, 先按 24h 定时冷却, 到期后自动回到轮换。
+	DefaultCreditsExhaustedCooldownSeconds = 86400 // 24h
+	// DefaultCreditsExhaustedMaxCooldownSeconds 单次额度耗尽冷却上限 (秒)。
+	DefaultCreditsExhaustedMaxCooldownSeconds = 604800 // 7 days
 )
 
 // Config 应用配置结构
@@ -77,6 +83,10 @@ type Config struct {
 	// 额度按月恢复且错误里没有恢复时间戳, 冷却到期后 Key 会自动回到轮换。
 	SearchExhaustedCooldownSeconds    int
 	SearchExhaustedMaxCooldownSeconds int
+
+	// 上游账号额度耗尽 (HTTP 402 / insufficient_credits) 的定时冷却。
+	CreditsExhaustedCooldownSeconds    int
+	CreditsExhaustedMaxCooldownSeconds int
 
 	// 上游请求的默认 User-Agent。
 	// 客户端没带 UA 时使用，避免发出 Go 默认的 "Go-http-client/1.1" 被 WAF/CDN 拦截。
@@ -154,6 +164,9 @@ func Load() *Config {
 
 		SearchExhaustedCooldownSeconds:    getEnvAsInt("SEARCH_EXHAUSTED_COOLDOWN_SECONDS", DefaultSearchExhaustedCooldownSeconds),
 		SearchExhaustedMaxCooldownSeconds: getEnvAsInt("SEARCH_EXHAUSTED_MAX_COOLDOWN_SECONDS", DefaultSearchExhaustedMaxCooldownSeconds),
+
+		CreditsExhaustedCooldownSeconds:    getEnvAsInt("CREDITS_EXHAUSTED_COOLDOWN_SECONDS", DefaultCreditsExhaustedCooldownSeconds),
+		CreditsExhaustedMaxCooldownSeconds: getEnvAsInt("CREDITS_EXHAUSTED_MAX_COOLDOWN_SECONDS", DefaultCreditsExhaustedMaxCooldownSeconds),
 
 		// 客户端没带 User-Agent 时的兜底值
 		UpstreamUserAgent: getUpstreamUserAgent(),

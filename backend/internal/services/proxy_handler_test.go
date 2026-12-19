@@ -41,6 +41,7 @@ func TestResolveUpstreamKeyTargetDefaults(t *testing.T) {
 		{"openai_compatible", "Authorization"},
 		{"anthropic_native", "Authorization"},
 		{"gemini_native", "x-goog-api-key"},
+		{"elevenlabs", "xi-api-key"},
 	}
 	for _, tc := range cases {
 		name, location := ResolveUpstreamKeyTarget(&models.ProxyConfig{}, tc.apiFormat)
@@ -56,6 +57,7 @@ func TestIsRetryableStatus(t *testing.T) {
 		http.StatusTooManyRequests, // 429: rate limited / quota exhausted
 		http.StatusUnauthorized,    // 401: key invalid
 		http.StatusForbidden,       // 403: key disabled / no permission
+		http.StatusPaymentRequired, // 402: account out of credits (ElevenLabs insufficient_credits)
 	}
 	for _, code := range retryable {
 		if !IsRetryableStatus(code) {
@@ -106,6 +108,14 @@ func TestInjectUpstreamKey(t *testing.T) {
 				Params: map[string]string{"api_key": "old-key"},
 			},
 			wantParams: map[string]string{"api_key": "new-key"},
+		},
+		{
+			name:      "elevenlabs default header uses raw xi-api-key",
+			apiFormat: "elevenlabs",
+			target: &TargetRequest{
+				Headers: map[string]string{"xi-api-key": "old-key"},
+			},
+			wantHeaders: map[string]string{"xi-api-key": "new-key"},
 		},
 		{
 			name:      "gemini default header uses raw key",

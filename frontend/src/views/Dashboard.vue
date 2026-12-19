@@ -105,7 +105,13 @@
         
         <!-- 通用API专属字段 -->
         <div v-if="configForm.config_type === 'GENERIC'">
-          <el-form-item :label="$t('dashboard.form.method')" prop="method">
+          <el-form-item :label="$t('dashboard.form.provider')" prop="api_format">
+            <el-select v-model="configForm.api_format">
+              <el-option :label="$t('dashboard.form.genericApi')" value="generic" />
+              <el-option :label="$t('dashboard.form.elevenlabs')" value="elevenlabs" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="configForm.api_format !== 'elevenlabs'" :label="$t('dashboard.form.method')" prop="method">
             <el-select v-model="configForm.method" :placeholder="$t('dashboard.form.methodPlaceholder')">
               <el-option label="GET" value="GET" />
               <el-option label="POST" value="POST" />
@@ -161,7 +167,7 @@
           </el-form-item>
         </div>
 
-        <div v-if="configForm.config_type !== 'SEARCH'">
+        <div v-if="configForm.config_type !== 'SEARCH' && !(configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs')">
           <el-form-item :label="$t('dashboard.form.keyLocation')" prop="api_key_location">
             <el-select v-model="configForm.api_key_location" :placeholder="llmKeyLocationPlaceholder">
               <el-option label="Header" value="header" />
@@ -264,7 +270,7 @@ const initialFormState = {
   name: '',
   slug: '',
   method: 'GET',
-  api_format: 'openai_compatible',
+  api_format: 'generic',
   output_format: 'none',
   target_url: '',
   target_base_url: '',
@@ -274,15 +280,34 @@ const initialFormState = {
 }
 const configForm = reactive({ ...initialFormState })
 
-// 搜索类型默认使用 Tavily；切换类型时补上默认服务商与基础地址
+// 切换类型时补上默认服务商与基础地址
 watch(() => configForm.config_type, (type) => {
   if (type === 'SEARCH') {
-    if (!configForm.api_format || configForm.api_format === 'openai_compatible') {
+    if (!configForm.api_format || !['tavily', 'brave', 'serper', 'google_cse'].includes(configForm.api_format)) {
       configForm.api_format = 'tavily'
     }
     if (!configForm.target_base_url) {
       configForm.target_base_url = 'https://api.tavily.com'
     }
+  } else if (type === 'LLM') {
+    if (!['openai_compatible', 'gemini_native', 'anthropic_native'].includes(configForm.api_format)) {
+      configForm.api_format = 'openai_compatible'
+    }
+  } else if (type === 'GENERIC') {
+    if (!['generic', 'elevenlabs'].includes(configForm.api_format)) {
+      configForm.api_format = 'generic'
+    }
+    if (configForm.api_format === 'elevenlabs' && !configForm.target_url) {
+      configForm.target_url = 'https://api.elevenlabs.io'
+    }
+  }
+})
+
+// ElevenLabs provider preset: one target base and the raw xi-api-key header;
+// the backend accepts any HTTP method for this preset.
+watch(() => configForm.api_format, (format) => {
+  if (configForm.config_type === 'GENERIC' && format === 'elevenlabs' && !configForm.target_url) {
+    configForm.target_url = 'https://api.elevenlabs.io'
   }
 })
 
@@ -291,11 +316,11 @@ const formRules = computed(() => ({
   config_type: [{ required: true, message: t('dashboard.form.validation.type') }],
   name: [{ required: true, message: t('dashboard.form.validation.name'), trigger: 'blur' }],
   slug: [{ required: true, message: t('dashboard.form.validation.slug'), trigger: 'blur' }],
-  method: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.method') }],
+  method: [{ required: configForm.config_type === 'GENERIC' && configForm.api_format !== 'elevenlabs', message: t('dashboard.form.validation.method') }],
   target_url: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.targetUrl'), trigger: 'blur' }],
   target_base_url: [{ required: configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH', message: t('dashboard.form.validation.targetBaseUrl'), trigger: 'blur' }],
-  api_key_location: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.keyLocation') }],
-  api_key_name: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.keyName'), trigger: 'blur' }],
+  api_key_location: [{ required: configForm.config_type === 'GENERIC' && configForm.api_format !== 'elevenlabs', message: t('dashboard.form.validation.keyLocation') }],
+  api_key_name: [{ required: configForm.config_type === 'GENERIC' && configForm.api_format !== 'elevenlabs', message: t('dashboard.form.validation.keyName'), trigger: 'blur' }],
 }))
 
 const keyManagerVisible = ref(false)
@@ -353,17 +378,18 @@ const submitForm = async () => {
     if (valid) {
       formLoading.value = true;
       try {
+        const isElevenLabs = configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs';
         const payload = {
           name: configForm.name,
           slug: configForm.slug,
           config_type: configForm.config_type,
           is_active: configForm.is_active,
-          method: configForm.config_type === 'GENERIC' ? configForm.method : null,
+          method: configForm.config_type === 'GENERIC' && !isElevenLabs ? configForm.method : null,
           target_url: configForm.config_type === 'GENERIC' ? configForm.target_url : null,
-          api_key_location: configForm.config_type === 'SEARCH' ? 'header' : configForm.api_key_location,
-          api_key_name: configForm.config_type === 'SEARCH' ? 'Authorization' : configForm.api_key_name,
+          api_key_location: configForm.config_type === 'SEARCH' ? 'header' : (isElevenLabs ? 'header' : configForm.api_key_location),
+          api_key_name: configForm.config_type === 'SEARCH' ? 'Authorization' : (isElevenLabs ? 'xi-api-key' : configForm.api_key_name),
           extra_headers: configForm.extra_headers || null,
-          api_format: (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH') ? configForm.api_format : null,
+          api_format: configForm.config_type === 'GENERIC' ? (isElevenLabs ? 'elevenlabs' : null) : (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH' ? configForm.api_format : null),
           output_format: configForm.config_type === 'LLM' ? configForm.output_format : null,
           target_base_url: (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH') ? configForm.target_base_url : null,
         };
@@ -397,6 +423,14 @@ const handleEdit = (row) => {
   // 将行数据填充到表单中
   // 使用 Object.assign 确保只填充表单中存在的字段
   Object.assign(configForm, row);
+  if (configForm.config_type === 'GENERIC') {
+    // GORM's api_format column default is openai_compatible; normalize old
+    // GENERIC rows to the generic preset unless they are explicitly ElevenLabs.
+    configForm.api_format = configForm.api_format === 'elevenlabs' ? 'elevenlabs' : 'generic';
+  }
+  if (configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs' && !configForm.target_url) {
+    configForm.target_url = 'https://api.elevenlabs.io';
+  }
 
   dialogVisible.value = true;
 }

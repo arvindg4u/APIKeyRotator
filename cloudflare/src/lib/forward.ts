@@ -9,15 +9,25 @@ const MAX_ATTEMPTS = 45 // Workers Free: 50 subrequests per invocation
 const MAX_ERROR_BODY = 1 << 20
 
 // Retryable statuses are key/account scoped: rotating to another key can help.
-// (429 rate limit / quota, 401 invalid key, 403 disabled key.)
+// (429 rate limit / quota, 401 invalid key, 403 disabled key, 402 out of credits.)
 function isRetryable(status: number): boolean {
-  return status === 429 || status === 401 || status === 403
+  return status === 429 || status === 401 || status === 403 || status === 402
 }
 
 function clampWait(classification: RateClassification, settings: ReturnType<typeof cooldownSettings>): number {
-  const fallback = classification.class === 'free_tier' ? settings.freeTier * 1000 : settings.transient * 1000
+  const fallback =
+    classification.class === 'free_tier'
+      ? settings.freeTier * 1000
+      : classification.class === 'credits_exhausted'
+        ? settings.creditsExhausted * 1000
+        : settings.transient * 1000
   const base = classification.waitMs > 0 ? classification.waitMs : fallback
-  const max = classification.class === 'free_tier' ? settings.freeTierMax * 1000 : settings.transientMax * 1000
+  const max =
+    classification.class === 'free_tier'
+      ? settings.freeTierMax * 1000
+      : classification.class === 'credits_exhausted'
+        ? settings.creditsExhaustedMax * 1000
+        : settings.transientMax * 1000
   return Math.min(base, max)
 }
 
@@ -86,7 +96,7 @@ export async function forwardWithRotation(opts: ForwardOptions): Promise<Respons
     }
 
     const text = (await res.text().catch(() => '')).slice(0, MAX_ERROR_BODY)
-    const classification = classifyRateLimit(res.headers, text)
+    const classification = classifyRateLimit(res.headers, text, res.status)
     const waitMs = clampWait(classification, settings)
     await rpc.markCooldown(pick.id, classification.class, waitMs)
     executionCtx.waitUntil(rpc.recordCooldown(config.slug, maskKey(key.key_value), classification.class, waitMs))

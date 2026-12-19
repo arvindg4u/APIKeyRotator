@@ -109,10 +109,15 @@ func (h *ProxyHandler) prepareGenericRequest(handler *services.BaseProxyHandler)
 		return nil, nil, fmt.Errorf("generic service configuration with slug '%s' not found or inactive", handler.Slug)
 	}
 
-	// 3. 方法校验
-	if proxyConfig.Method == nil || strings.ToUpper(handler.C.Request.Method) != strings.ToUpper(*proxyConfig.Method) {
-		return nil, nil, fmt.Errorf("method Not Allowed. This path only accepts %s, but received %s",
-			strings.ToUpper(*proxyConfig.Method), strings.ToUpper(handler.C.Request.Method))
+	apiFormat := genericAPIFormat(&proxyConfig)
+
+	// 3. 方法校验。ElevenLabs preset 支持任意 HTTP method (GET/POST/PATCH/DELETE);
+	//    普通 generic 配置仍要求配置里的固定 method 与请求一致。
+	if apiFormat != "elevenlabs" {
+		if proxyConfig.Method == nil || strings.ToUpper(handler.C.Request.Method) != strings.ToUpper(*proxyConfig.Method) {
+			return nil, nil, fmt.Errorf("method Not Allowed. This path only accepts %s, but received %s",
+				strings.ToUpper(*proxyConfig.Method), strings.ToUpper(handler.C.Request.Method))
+		}
 	}
 
 	// 4. 校验密钥池 (没有可用的 Key 时没必要继续往下走)
@@ -123,7 +128,7 @@ func (h *ProxyHandler) prepareGenericRequest(handler *services.BaseProxyHandler)
 	// 5. 处理请求头
 	// 移除所有可能承载代理密钥的头部，避免客户端的代理密钥泄漏到上游。
 	// LLM 适配器已经做了同样的处理 (authorization / x-api-key / ...), 通用路径必须对齐。
-	headersToRemove := []string{"x-proxy-key", "authorization", "x-api-key", "x-goog-api-key", "x-anthropic-api-key"}
+	headersToRemove := []string{"x-proxy-key", "authorization", "x-api-key", "xi-api-key", "x-goog-api-key", "x-anthropic-api-key"}
 	if proxyConfig.APIKeyLocation != nil && strings.EqualFold(strings.TrimSpace(*proxyConfig.APIKeyLocation), "header") &&
 		proxyConfig.APIKeyName != nil && strings.TrimSpace(*proxyConfig.APIKeyName) != "" {
 		headersToRemove = append(headersToRemove, strings.TrimSpace(*proxyConfig.APIKeyName))
@@ -173,13 +178,39 @@ func (h *ProxyHandler) prepareGenericRequest(handler *services.BaseProxyHandler)
 		return nil, nil, fmt.Errorf("failed to read request body: %w", err)
 	}
 
+	targetURL := ""
+	if proxyConfig.TargetURL != nil {
+		targetURL = strings.TrimSpace(*proxyConfig.TargetURL)
+	}
+	if targetURL == "" && apiFormat == "elevenlabs" {
+		targetURL = "https://api.elevenlabs.io"
+	}
+	if targetURL == "" {
+		return nil, nil, fmt.Errorf("target URL is not configured for generic service '%s'", proxyConfig.Slug)
+	}
+
 	return &services.TargetRequest{
 		Method:  handler.C.Request.Method,
-		URL:     *proxyConfig.TargetURL,
+		URL:     targetURL,
 		Headers: headers,
 		Params:  params,
 		Body:    body,
 	}, &proxyConfig, nil
+}
+
+// genericAPIFormat returns the provider preset/api format for a GENERIC config.
+// Ordinary generic configs have no api_format and keep the legacy behavior.
+func genericAPIFormat(proxyConfig *models.ProxyConfig) string {
+	if proxyConfig != nil && proxyConfig.APIFormat != nil {
+		// GORM's column default is "openai_compatible", so existing GENERIC
+		// rows may carry that value even though they are plain generic configs.
+		// Only provider presets that we explicitly support change behavior.
+		switch format := strings.ToLower(strings.TrimSpace(*proxyConfig.APIFormat)); format {
+		case "elevenlabs":
+			return format
+		}
+	}
+	return "generic"
 }
 
 // forwardRequest 转发请求到目标服务器
@@ -200,7 +231,8 @@ func (h *ProxyHandler) forwardRequest(c *gin.Context, target *services.TargetReq
 	services.ApplyUpstreamHeaders(target, proxyConfig, h.cfg)
 
 	// 没有配置注入位置时，换 Key 对上游请求没有任何影响，只尝试一次
-	keyName, keyLocation := services.ResolveUpstreamKeyTarget(proxyConfig, "generic")
+	apiFormat := genericAPIFormat(proxyConfig)
+	keyName, keyLocation := services.ResolveUpstreamKeyTarget(proxyConfig, apiFormat)
 	injectEnabled := keyName != "" && keyLocation != ""
 
 	// tried 记录本次请求已经用过的 Key，保证不会重复尝试同一个 Key
@@ -222,7 +254,7 @@ func (h *ProxyHandler) forwardRequest(c *gin.Context, target *services.TargetReq
 		tried[selected.KeyValue] = true
 
 		// 每次尝试都重新注入 Key：首次请求与重试走的是同一段注入逻辑，位置绝不会不一致
-		services.InjectUpstreamKey(target, proxyConfig, "generic", selected.KeyValue)
+		services.InjectUpstreamKey(target, proxyConfig, apiFormat, selected.KeyValue)
 		logger.Infof("Generic slug '%s': using upstream key (masked): %s",
 			proxyConfig.Slug, utils.MaskAPIKeyDefault(selected.KeyValue))
 
@@ -260,6 +292,9 @@ func (h *ProxyHandler) forwardRequest(c *gin.Context, target *services.TargetReq
 			if resp.StatusCode == http.StatusTooManyRequests {
 				rotator.MarkRateLimited(proxyConfig.ID, selected.KeyValue, 0)
 			}
+			if resp.StatusCode == http.StatusPaymentRequired {
+				rotator.MarkCreditsExhausted(proxyConfig.ID, selected.KeyValue, 0)
+			}
 			if !injectEnabled {
 				return readErr
 			}
@@ -270,6 +305,10 @@ func (h *ProxyHandler) forwardRequest(c *gin.Context, target *services.TargetReq
 		if resp.StatusCode == http.StatusTooManyRequests {
 			// 429：让这个 Key 冷却一段时间，后续请求优先使用其它 Key
 			markUpstreamRateLimited(rotator, proxyConfig.ID, proxyConfig.Slug, selected.KeyValue, resp.Header, body)
+		} else if resp.StatusCode == http.StatusPaymentRequired {
+			// 402：账号额度/付款问题 (ElevenLabs insufficient_credits 等)。
+			// 这不是普通限流，给一个更长的自愈冷却后换下一个账号的 Key。
+			rotator.MarkCreditsExhausted(proxyConfig.ID, selected.KeyValue, 0)
 		} else if services.LooksLikeBlockPage(resp.StatusCode, body) {
 			// 403/401 且响应体不是 JSON: 这是 WAF/CDN 拦截，不是 Key 的问题
 			logger.Errorf("Generic slug '%s': upstream returned %d with a non-JSON body, this looks like a WAF/CDN block rather than a bad key; set extra_headers (e.g. 'User-Agent: ...') for this config. Response: %s",
@@ -299,6 +338,8 @@ func (h *ProxyHandler) forwardRequest(c *gin.Context, target *services.TargetReq
 				lastRetryable = &services.BufferedResponse{StatusCode: resp.StatusCode, Header: resp.Header, Body: body}
 				if resp.StatusCode == http.StatusTooManyRequests {
 					markUpstreamRateLimited(rotator, proxyConfig.ID, proxyConfig.Slug, selected.KeyValue, resp.Header, body)
+				} else if resp.StatusCode == http.StatusPaymentRequired {
+					rotator.MarkCreditsExhausted(proxyConfig.ID, selected.KeyValue, 0)
 				}
 			}
 		}

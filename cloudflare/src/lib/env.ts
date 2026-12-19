@@ -16,6 +16,10 @@ export function cooldownSettings(env: Env) {
     // Search-provider credits (Tavily 432/433). The quota is monthly and the
     // error carries no reset time, so this is a timed, self-healing cooldown.
     searchExhausted: Number(env.SEARCH_EXHAUSTED_COOLDOWN_SECONDS ?? 86400) || 86400,
+    // Account credits/payment required (HTTP 402, e.g. ElevenLabs
+    // insufficient_credits). Longer than a normal 429, but self-healing.
+    creditsExhausted: Number(env.CREDITS_EXHAUSTED_COOLDOWN_SECONDS ?? 86400) || 86400,
+    creditsExhaustedMax: Number(env.CREDITS_EXHAUSTED_MAX_COOLDOWN_SECONDS ?? 604800) || 604800,
   }
 }
 

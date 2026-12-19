@@ -383,6 +383,37 @@ func TestFreeTierCooldownFallsBackWhenNoResetTime(t *testing.T) {
 	}
 }
 
+func TestCreditsExhaustedCooldown(t *testing.T) {
+	t.Cleanup(resetFallbackCooldowns)
+	cacheClient := newFakeCache()
+	cfg := &config.Config{
+		KeyCooldownSeconds:                 60,
+		KeyMaxCooldownSeconds:              1800,
+		CreditsExhaustedCooldownSeconds:    86400,
+		CreditsExhaustedMaxCooldownSeconds: 604800,
+	}
+	rotator := NewKeyRotator(cfg, cacheClient, "Test Rotator")
+	proxyConfig := testProxyConfig()
+
+	rotator.MarkCreditsExhausted(proxyConfig.ID, "key-1", 0)
+
+	remaining := rotator.RemainingCooldown(proxyConfig.ID, "key-1")
+	if remaining < 23*time.Hour || remaining > 24*time.Hour+time.Minute {
+		t.Fatalf("fallback credits-exhausted cooldown = %s, want ~24h", remaining)
+	}
+
+	// The exhausted key must stay out of rotation while healthy keys exist.
+	for i := 0; i < 20; i++ {
+		selected, err := rotator.Next(proxyConfig, nil)
+		if err != nil {
+			t.Fatalf("Next() error: %v", err)
+		}
+		if selected.KeyValue == "key-1" {
+			t.Fatal("a credits-exhausted key was selected again")
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 冷却行为
 // ---------------------------------------------------------------------------

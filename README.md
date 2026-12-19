@@ -118,6 +118,8 @@ docker-compose -f docker-compose.enterprise.yml up -d
 | `FREE_TIER_MAX_COOLDOWN_SECONDS` | Upper bound for a free-tier exhaustion cooldown. Free allowances usually reset on a rolling 7-day window. | `604800` | `604800` |
 | `SEARCH_EXHAUSTED_COOLDOWN_SECONDS` | Cooldown for a search-provider key whose account is out of credits (Tavily 432/433). The quota is monthly and the error has no reset time, so this is a timed, self-healing cooldown. | `86400` | `43200` |
 | `SEARCH_EXHAUSTED_MAX_COOLDOWN_SECONDS` | Upper bound for a search-exhaustion cooldown. | `604800` | `604800` |
+| `CREDITS_EXHAUSTED_COOLDOWN_SECONDS` | Cooldown for an upstream key/account whose credits are exhausted or payment is required (HTTP 402, e.g. ElevenLabs `insufficient_credits`). Rotates to the next account's key and self-heals after the cooldown. | `86400` | `86400` |
+| `CREDITS_EXHAUSTED_MAX_COOLDOWN_SECONDS` | Upper bound for a credits/payment-required cooldown. | `604800` | `604800` |
 | `UPSTREAM_USER_AGENT` | User-Agent sent upstream when the client does not send one. The Go default (`Go-http-client/1.1`) is blocked by many WAFs/CDNs with a 403 before the request reaches the model. | `Mozilla/5.0 (compatible; APIKeyRotator/1.0...)` | `curl/8.4.0` |
 | `WAF_RETRY_USER_AGENT` | User-Agent used to retry the same key once when the upstream answers with a WAF/CDN block page (403/401 with a non-JSON body). The block is a request-fingerprint problem — usually the client's own User-Agent — so switching keys cannot fix it. Empty disables the retry. | `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/125.0.0.0 Safari/537.36` | `curl/8.4.0` |
 | `UPSTREAM_WAF_RETRY` | Set to `false` to turn the block-page retry off entirely. | `true` | `false` |
@@ -194,6 +196,20 @@ curl -X POST ${PROXY_PUBLIC_BASE_URL}/llm/openai-openrouter/v1/chat/completions 
   "stream": false
 }'
 ```
+
+#### 🎙️ ElevenLabs provider preset — `/proxy`
+
+Create a **Generic API** config, set **Provider** = `ElevenLabs`, and add one service-account API key per ElevenLabs account/workspace. The preset uses `https://api.elevenlabs.io`, injects the raw `xi-api-key` header, accepts any HTTP method/path, and rotates on `401`/`403`/`429`/`402`:
+
+```bash
+curl -X POST ${PROXY_PUBLIC_BASE_URL}/proxy/elevenlabs/v1/text-to-speech/<voice_id> \
+  -H "X-Proxy-Key: ${GLOBAL_PROXY_KEYS}" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Hello from the key pool", "model_id": "eleven_v4"}' \
+  --output speech.mp3
+```
+
+`402 insufficient_credits` parks that account for `CREDITS_EXHAUSTED_COOLDOWN_SECONDS` (default 24h) and immediately tries the next account's key. The path after the slug is forwarded unchanged, so `/v1/models`, `/v1/voices`, TTS, agents, etc. all work through the same config.
 
 #### 🔎 Search API (Tavily) — `/search`
 

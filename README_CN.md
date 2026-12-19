@@ -117,6 +117,8 @@ docker-compose -f docker-compose.enterprise.yml up -d
 | `FREE_TIER_MAX_COOLDOWN_SECONDS` | 免费额度冷却的上限。免费额度通常按滚动 7 天窗口恢复。 | `604800` | `604800` |
 | `SEARCH_EXHAUSTED_COOLDOWN_SECONDS` | 搜索服务账号额度耗尽 (Tavily 432/433) 后的冷却时长。额度按月恢复且错误里没有恢复时间戳, 因此用定时冷却自动恢复。 | `86400` | `43200` |
 | `SEARCH_EXHAUSTED_MAX_COOLDOWN_SECONDS` | 搜索额度冷却的上限。 | `604800` | `604800` |
+| `CREDITS_EXHAUSTED_COOLDOWN_SECONDS` | 上游 Key/账号额度耗尽或需要付款 (HTTP 402, 例如 ElevenLabs `insufficient_credits`) 后的冷却时长。会切换到下一个账号的 Key，冷却到期后自动恢复。 | `86400` | `86400` |
+| `CREDITS_EXHAUSTED_MAX_COOLDOWN_SECONDS` | 额度/付款冷却的上限。 | `604800` | `604800` |
 | `UPSTREAM_USER_AGENT` | 客户端未携带 User-Agent 时转发给上游的 UA。Go 的默认 UA（`Go-http-client/1.1`）会被很多 WAF/CDN 拦截并返回 403，请求根本到不了模型。 | `Mozilla/5.0 (compatible; APIKeyRotator/1.0...)` | `curl/8.4.0` |
 | `WAF_RETRY_USER_AGENT` | 上游返回 WAF/CDN 拦截页（403/401 且响应体不是 JSON）时，用这个 UA 把同一个 Key 再试一次。拦截是请求指纹（通常是客户端自己的 UA）的问题，换 Key 解决不了。置空则不做这次重试。 | `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/125.0.0.0 Safari/537.36` | `curl/8.4.0` |
 | `UPSTREAM_WAF_RETRY` | 设为 `false` 可以完全关闭拦截页重试。 | `true` | `false` |
@@ -193,6 +195,20 @@ curl -X POST ${PROXY_PUBLIC_BASE_URL}/llm/openai-openrouter/v1/chat/completions 
   "stream": false
 }'
 ```
+
+#### 🎙️ ElevenLabs 服务商预设 — `/proxy`
+
+创建一个 **通用API** 配置，**服务商** 选择 `ElevenLabs`，然后为每个 ElevenLabs 账号/工作区添加一个 service-account API Key。预设固定使用 `https://api.elevenlabs.io`，注入原始 `xi-api-key` 头，支持任意 HTTP method/path，并在 `401`/`403`/`429`/`402` 时轮换：
+
+```bash
+curl -X POST ${PROXY_PUBLIC_BASE_URL}/proxy/elevenlabs/v1/text-to-speech/<voice_id> \
+  -H "X-Proxy-Key: ${GLOBAL_PROXY_KEYS}" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Hello from the key pool", "model_id": "eleven_v4"}' \
+  --output speech.mp3
+```
+
+`402 insufficient_credits` 会按 `CREDITS_EXHAUSTED_COOLDOWN_SECONDS`（默认 24 小时）挂起该账号，并立即尝试下一个账号的 Key。slug 之后的路径原样转发，因此 `/v1/models`、`/v1/voices`、TTS、agents 等都可以复用同一个配置。
 
 #### 🔎 搜索 API（Tavily）— `/search`
 

@@ -157,6 +157,9 @@ func (h *ManagementHandler) fetchUpstreamModels(proxyConfig *models.ProxyConfig)
 		if status == http.StatusTooManyRequests {
 			markUpstreamRateLimited(rotator, proxyConfig.ID, proxyConfig.Slug, selected.KeyValue, nil, body)
 		}
+		if status == http.StatusPaymentRequired {
+			rotator.MarkCreditsExhausted(proxyConfig.ID, selected.KeyValue, 0)
+		}
 		if services.IsRetryableStatus(status) {
 			lastErr = fmt.Errorf("upstream returned %d: %s", status, truncateForLog(body, 256))
 			logger.Warningf("Model list for '%s': upstream returned %d for key %s, trying next key",

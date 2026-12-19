@@ -43,6 +43,7 @@
         "form": {
             "type": "Service Type",
             "genericApi": "Generic API",
+    "elevenlabs": "ElevenLabs",
             "llmApi": "LLM API",
             "searchApi": "Search API",
             "provider": "Provider",

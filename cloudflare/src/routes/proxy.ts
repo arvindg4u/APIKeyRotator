@@ -9,6 +9,9 @@ export const proxyRoutes = new Hono<{ Bindings: Env }>()
 
 // Generic REST proxy: /proxy/<slug>/<rest...> -> config.target_url + /<rest...>
 function extractProxyKey(c: Context<{ Bindings: Env }>): string {
+  // Keep parity with the Go generic proxy, which accepts X-Proxy-Key.
+  const proxyKey = (c.req.header('X-Proxy-Key') || '').trim()
+  if (proxyKey) return proxyKey
   const auth = c.req.header('Authorization') || ''
   if (auth) return auth.startsWith('Bearer ') ? auth.slice(7) : auth
   for (const header of ['x-api-key', 'x-goog-api-key', 'x-anthropic-api-key']) {
@@ -49,11 +52,14 @@ const handler = async (c: Context<{ Bindings: Env }>) => {
   const hasBody = method !== 'GET' && method !== 'HEAD'
   const body = hasBody ? await c.req.raw.arrayBuffer() : null
 
+  const configuredKeyHeader = config.api_key_name?.trim().toLowerCase()
   const headers = new Headers()
   c.req.raw.headers.forEach((value, name) => {
     const lower = name.toLowerCase()
     if (
       lower === 'authorization' ||
+      lower === 'x-proxy-key' ||
+      (configuredKeyHeader && lower === configuredKeyHeader) ||
       lower === 'host' ||
       lower === 'content-length' ||
       lower === 'accept-encoding' ||
