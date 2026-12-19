@@ -125,6 +125,10 @@
           <el-form-item :label="$t('dashboard.form.targetUrl')" prop="target_url">
             <el-input v-model="configForm.target_url" :placeholder="$t('dashboard.form.targetUrlPlaceholder')" />
           </el-form-item>
+          <el-form-item v-if="configForm.api_format === 'elevenlabs_mcp'" :label="$t('dashboard.form.hideAgentTools')">
+            <el-switch v-model="configForm.hide_agent_tools" />
+            <div class="form-help">{{ $t('dashboard.form.hideAgentToolsHelp') }}</div>
+          </el-form-item>
         </div>
 
         <!-- LLM API专属字段 -->
@@ -289,7 +293,8 @@ const initialFormState = {
   target_base_url: '',
   api_key_location: 'header',
   api_key_name: '',
-  extra_headers: ''
+  extra_headers: '',
+  hide_agent_tools: false
 }
 const configForm = reactive({ ...initialFormState })
 
@@ -427,6 +432,7 @@ const submitForm = async () => {
           api_format: configForm.config_type === 'GENERIC' ? (isElevenLabsApi ? 'elevenlabs' : (isElevenLabsOAuth ? 'elevenlabs_mcp' : null)) : (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH' ? configForm.api_format : null),
           output_format: configForm.config_type === 'LLM' ? configForm.output_format : null,
           target_base_url: (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH') ? configForm.target_base_url : null,
+          hide_agent_tools: isElevenLabsOAuth ? !!configForm.hide_agent_tools : false,
         };
 
         if (isEditMode.value) {

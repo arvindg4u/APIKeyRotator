@@ -51,6 +51,7 @@ export interface ProxyConfig {
   api_key_location?: string | null
   api_key_name?: string | null
   extra_headers?: string | null
+  hide_agent_tools?: boolean
   created_at?: string | null
   updated_at?: string | null
   api_keys?: APIKey[]
@@ -69,6 +70,7 @@ export interface ProxyConfigInput {
   api_key_location?: string | null
   api_key_name?: string | null
   extra_headers?: string | null
+  hide_agent_tools?: boolean
 }
 
 export interface RotatorSnapshot {

@@ -81,6 +81,11 @@ Headers: Authorization: Bearer <GLOBAL_PROXY_KEY>
   catalogue** is used and updates automatically — no hand-written tools.
 - Pool selection is round-robin/failover per credential; `Mcp-Session-Id` is
   pinned to the account that created it.
+- **Hide agent tools** on the config (dashboard switch / `hide_agent_tools`)
+  removes official `agents_*` tools from `tools/list` and rejects direct calls
+  to them. Creative/TTS/voice tools remain available. The official tool pages
+  are aggregated server-side so clients that only read the first `tools/list`
+  page still see the complete filtered catalogue.
 - Admin endpoints:
   - `POST /admin/oauth/elevenlabs/start` `{slug,label}` → `authorization_url`
   - `GET /admin/oauth/elevenlabs/credentials?slug=...`

@@ -19,6 +19,7 @@ function rowToConfig(row: Record<string, unknown>): ProxyConfig {
     api_key_location: (row.api_key_location as string) ?? null,
     api_key_name: (row.api_key_name as string) ?? null,
     extra_headers: (row.extra_headers as string) ?? null,
+    hide_agent_tools: toBool(row.hide_agent_tools),
     created_at: (row.created_at as string) ?? null,
     updated_at: (row.updated_at as string) ?? null,
   }
@@ -69,8 +70,8 @@ export async function createConfig(db: D1Database, input: ProxyConfigInput): Pro
   const res = await db
     .prepare(
       `INSERT INTO proxy_configs
-       (name, slug, config_type, is_active, target_url, target_base_url, method, api_format, output_format, api_key_location, api_key_name, extra_headers, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (name, slug, config_type, is_active, target_url, target_base_url, method, api_format, output_format, api_key_location, api_key_name, extra_headers, hide_agent_tools, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       input.name,
@@ -85,6 +86,7 @@ export async function createConfig(db: D1Database, input: ProxyConfigInput): Pro
       input.api_key_location ?? null,
       input.api_key_name ?? null,
       input.extra_headers ?? null,
+      input.hide_agent_tools ? 1 : 0,
       now,
       now,
     )
@@ -106,7 +108,7 @@ export async function updateConfig(db: D1Database, id: number, input: ProxyConfi
       `UPDATE proxy_configs SET
          name = ?, slug = ?, config_type = ?, is_active = ?, target_url = ?, target_base_url = ?,
          method = ?, api_format = ?, output_format = ?, api_key_location = ?, api_key_name = ?,
-         extra_headers = ?, updated_at = ?
+         extra_headers = ?, hide_agent_tools = ?, updated_at = ?
        WHERE id = ?`,
     )
     .bind(
@@ -122,6 +124,7 @@ export async function updateConfig(db: D1Database, id: number, input: ProxyConfi
       input.api_key_location ?? null,
       input.api_key_name ?? null,
       input.extra_headers ?? null,
+      input.hide_agent_tools ? 1 : 0,
       now,
       id,
     )

@@ -87,6 +87,8 @@
             "methodPlaceholder": "Select request method",
             "targetUrl": "Target URL",
             "targetUrlPlaceholder": "https://api.weatherstack.com",
+            "hideAgentTools": "Hide agent tools",
+            "hideAgentToolsHelp": "Hide the official ElevenLabs agents_* tools from tools/list and reject direct calls to them. Creative/TTS/voice tools remain available.",
             "apiFormat": "API Format",
             "apiFormatPlaceholder": "Select API format",
             "openaiCompatible": "OpenAI Compatible",

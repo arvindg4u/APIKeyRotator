@@ -69,6 +69,18 @@ export async function forwardOAuthMcp(
       if (parsed.method === 'tools/list' && !(parsed.params && typeof parsed.params.cursor === 'string' && parsed.params.cursor)) {
         return aggregateToolsList(c, config, parsed)
       }
+      if (
+        parsed.method === 'tools/call' &&
+        config.hide_agent_tools &&
+        typeof parsed.params?.name === 'string' &&
+        parsed.params.name.toLowerCase().startsWith('agents_')
+      ) {
+        return Response.json({
+          jsonrpc: parsed.jsonrpc || '2.0',
+          id: parsed.id ?? null,
+          error: { code: -32601, message: 'ElevenLabs agent tools are disabled by this MCP proxy configuration' },
+        })
+      }
     } catch {
       // Not JSON: let the raw proxy forward it unchanged.
     }
@@ -100,7 +112,10 @@ async function aggregateToolsList(
     }
     if (parsed.error) return Response.json(parsed)
     const tools = Array.isArray(parsed.result?.tools) ? parsed.result!.tools : []
-    allTools.push(...tools)
+    const visible = config.hide_agent_tools
+      ? tools.filter((tool) => !String((tool as { name?: unknown } | null)?.name || '').toLowerCase().startsWith('agents_'))
+      : tools
+    allTools.push(...visible)
     cursor = typeof parsed.result?.nextCursor === 'string' ? parsed.result.nextCursor : undefined
     if (!cursor) break
   }
