@@ -53,6 +53,71 @@ export async function forwardOAuthMcp(
   const request = c.req.raw
   const method = request.method.toUpperCase()
   const body = method === 'GET' || method === 'HEAD' ? null : await request.arrayBuffer()
+
+  // ElevenLabs paginates tools/list (agents tools first, creative/TTS/voice
+  // tools on later pages). Some MCP clients only read the first page, which
+  // makes the server look agents-only. Aggregate the official pages into one
+  // response for the initial list; never synthesize tools ourselves.
+  if (body && (method === 'POST' || method === 'PUT')) {
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(body)) as {
+        jsonrpc?: string
+        id?: unknown
+        method?: string
+        params?: Record<string, unknown>
+      }
+      if (parsed.method === 'tools/list' && !(parsed.params && typeof parsed.params.cursor === 'string' && parsed.params.cursor)) {
+        return aggregateToolsList(c, config, parsed)
+      }
+    } catch {
+      // Not JSON: let the raw proxy forward it unchanged.
+    }
+  }
+  return forwardOAuthMcpBody(c, config, method, body)
+}
+
+async function aggregateToolsList(
+  c: Context<{ Bindings: Env }>,
+  config: ProxyConfig,
+  first: { jsonrpc?: string; id?: unknown; params?: Record<string, unknown> },
+): Promise<Response> {
+  const allTools: unknown[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 12; page++) {
+    const params: Record<string, unknown> = { ...(first.params || {}) }
+    if (cursor) params.cursor = cursor
+    else delete params.cursor
+    const payload = { jsonrpc: first.jsonrpc || '2.0', id: first.id, method: 'tools/list', params }
+    const encoded = new TextEncoder().encode(JSON.stringify(payload))
+    const res = await forwardOAuthMcpBody(c, config, 'POST', encoded.buffer as ArrayBuffer)
+    if (res.status < 200 || res.status >= 300) return res
+    const text = await res.text()
+    let parsed: { result?: { tools?: unknown[]; nextCursor?: string }; error?: unknown }
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return new Response(text, { status: res.status, headers: res.headers })
+    }
+    if (parsed.error) return Response.json(parsed)
+    const tools = Array.isArray(parsed.result?.tools) ? parsed.result!.tools : []
+    allTools.push(...tools)
+    cursor = typeof parsed.result?.nextCursor === 'string' ? parsed.result.nextCursor : undefined
+    if (!cursor) break
+  }
+  return Response.json({
+    jsonrpc: first.jsonrpc || '2.0',
+    id: first.id,
+    result: { tools: allTools },
+  })
+}
+
+async function forwardOAuthMcpBody(
+  c: Context<{ Bindings: Env }>,
+  config: ProxyConfig,
+  method: string,
+  body: ArrayBuffer | null,
+): Promise<Response> {
+  const request = c.req.raw
   const target = new URL((config.target_url || 'https://api.elevenlabs.io/v1/mcp').trim())
   const started = Date.now()
   const rpc = rotator(c.env, config.slug)
