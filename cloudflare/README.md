@@ -53,24 +53,41 @@ It serves the official Tavily tools over MCP Streamable HTTP (protocol `2025-06-
 The local Docker deployment is untouched; this is a parallel deployment with its own
 D1 database and its own copy of the proxy configs/keys.
 
-## ElevenLabs MCP endpoint (pooled API keys)
+## ElevenLabs official MCP (OAuth pool)
 
-Point an MCP client at the ElevenLabs config slug with the global proxy key:
+The official ElevenLabs hosted MCP server is proxied raw through the Worker, with
+multiple OAuth accounts pooled in one config.
+
+1. Create a `GENERIC` config with `api_format = "elevenlabs_mcp"`, `target_url =
+   "https://api.elevenlabs.io/v1/mcp"` (no API keys). In the admin UI choose
+   **Generic API → Provider: ElevenLabs OAuth MCP**.
+2. Click **OAuth Accounts** on the config row and **Connect OAuth Account** once
+   per ElevenLabs account/workspace. Each login is stored encrypted in D1
+   (`oauth_credentials`).
+3. Point an MCP client at the config slug:
 
 ```
-URL:     https://api-key-rotator.rvndkaswan.workers.dev/mcp/elevenlabs
+URL:     https://api-key-rotator.rvndkaswan.workers.dev/mcp/elevenlabs-oauth
 Headers: Authorization: Bearer <GLOBAL_PROXY_KEY>
 ```
 
-The same `/mcp/:slug` route auto-detects `api_format = "elevenlabs"` and serves MCP Streamable HTTP (`2025-06-18`) tools backed by the pooled REST API:
-
-- `elevenlabs_list_models`
-- `elevenlabs_list_voices`
-- `elevenlabs_get_voice`
-- `elevenlabs_get_subscription`
-- `elevenlabs_text_to_speech` (returns MCP `audio` content with base64 audio + metadata)
-
-Every tool call goes through `forwardWithRotation`, so `401`/`403`/`429`/`402` rotation and credit cooldowns apply. Use stock voices for pooled calls; custom/cloned voices are account-scoped. The local Go backend's `/mcp/:slug` remains Tavily-only.
+- The Worker acts as an OAuth client via CIMD metadata at
+  `/oauth/client-metadata.json` and public callback
+  `/oauth/elevenlabs/callback`.
+- Tokens are AES-GCM encrypted with `OAUTH_ENCRYPTION_KEY`; refresh tokens are
+  refreshed single-flight and rotated.
+- The raw JSON-RPC body (tools/list, tools/call, prompts, resources, pagination,
+  etc.) is forwarded to the official MCP server, so the **complete official tool
+  catalogue** is used and updates automatically — no hand-written tools.
+- Pool selection is round-robin/failover per credential; `Mcp-Session-Id` is
+  pinned to the account that created it.
+- Admin endpoints:
+  - `POST /admin/oauth/elevenlabs/start` `{slug,label}` → `authorization_url`
+  - `GET /admin/oauth/elevenlabs/credentials?slug=...`
+  - `DELETE /admin/oauth/credentials/:id`
+- The old hand-written `/mcp/elevenlabs` tool bridge is retired (HTTP 410); the
+  API-key REST proxy `/proxy/elevenlabs` is still available for REST-only use.
+- The local Go backend's `/mcp/:slug` remains Tavily-only.
 
 ## Egress relays (Worker egress IP diversity)
 

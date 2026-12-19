@@ -6,6 +6,13 @@ import { defaultUserAgent, proxyKeys, rotator } from '../lib/env'
 import { apiFormatOf, injectKey } from '../lib/keys'
 import { upstreamFetch } from '../lib/relay'
 import {
+  credentialSummary,
+  deleteOAuthCredential,
+  getOAuthCredential,
+  listOAuthCredentials,
+} from '../lib/oauth'
+import { startElevenLabsOAuth } from './oauth'
+import {
   modelsEndpoint,
   staticModelHeaders,
   defaultModelParams,
@@ -221,6 +228,59 @@ protectedApp.get('/proxy-configs/:id/models', async (c) => {
     }
   }
   return c.json({ error: 'Failed to fetch model list' }, 502)
+})
+
+// --- official MCP OAuth accounts ---
+
+protectedApp.post('/oauth/elevenlabs/start', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as
+    | { slug?: string; label?: string; scopes?: string[] }
+    | null
+  const slug = typeof body?.slug === 'string' ? body.slug.trim() : ''
+  if (!slug) return c.json({ error: 'slug is required' }, 400)
+  const config = await db.getConfigBySlug(c.env.DB, slug)
+  if (!config || !config.is_active) return c.json({ error: 'configuration not found or inactive' }, 404)
+  const format = (config.api_format || '').trim().toLowerCase()
+  if (format !== 'elevenlabs_mcp' && format !== 'mcp_oauth') {
+    return c.json({ error: 'configuration is not an OAuth MCP configuration' }, 400)
+  }
+  const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 100) : null
+  const scopes = Array.isArray(body?.scopes)
+    ? body.scopes.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+    : undefined
+  try {
+    const result = await startElevenLabsOAuth(c, config.id, label, scopes)
+    return c.json({
+      authorization_url: result.authorizationUrl,
+      scopes: result.scopes,
+      slug,
+      label,
+    })
+  } catch (error) {
+    return c.json({ error: String(error) }, 502)
+  }
+})
+
+protectedApp.get('/oauth/elevenlabs/credentials', async (c) => {
+  const slug = (c.req.query('slug') || '').trim()
+  if (!slug) return c.json({ error: 'slug is required' }, 400)
+  const config = await db.getConfigBySlug(c.env.DB, slug)
+  if (!config) return c.json({ error: 'configuration not found' }, 404)
+  const credentials = await listOAuthCredentials(c.env, config.id)
+  return c.json({
+    slug,
+    config_id: config.id,
+    credentials: credentials.map(credentialSummary),
+  })
+})
+
+protectedApp.delete('/oauth/credentials/:id', async (c) => {
+  const id = Number.parseInt(c.req.param('id'), 10)
+  if (!Number.isFinite(id)) return c.json({ error: 'invalid credential id' }, 400)
+  const credential = await getOAuthCredential(c.env, id)
+  if (!credential) return c.json({ error: 'credential not found' }, 404)
+  await deleteOAuthCredential(c.env, id, credential.proxy_config_id)
+  return c.json({ success: true })
 })
 
 // --- status ---

@@ -18,6 +18,28 @@
         "loginSuccess": "登录成功！",
         "loginFailed": "登录失败，请检查用户名和密码"
     },
+    "oauth": {
+        "title": "OAuth 账号",
+        "connect": "连接 OAuth 账号",
+        "refresh": "刷新",
+        "remove": "删除",
+        "loadFailed": "加载 OAuth 账号失败",
+        "startFailed": "启动 OAuth 授权失败",
+        "labelPrompt": "账号标签（例如 ElevenLabs 账号 2）",
+        "labelPlaceholder": "账号标签",
+        "labelRequired": "请输入账号标签",
+        "removeConfirm": "删除 OAuth 账号 {label}？",
+        "removeSuccess": "OAuth 账号已删除",
+        "removeFailed": "删除 OAuth 账号失败",
+        "columns": {
+            "label": "标签",
+            "account": "账号 ID",
+            "status": "状态",
+            "expires": "过期时间",
+            "error": "最近错误",
+            "actions": "操作"
+        }
+    },
     "dashboard": {
         "title": "代理服务配置",
         "createButton": "创建新服务",
@@ -38,12 +60,14 @@
             "copy": "复制地址",
             "edit": "编辑",
             "manageKeys": "管理Key",
-            "models": "模型"
+            "models": "模型",
+            "oauthAccounts": "OAuth 账号"
         },
         "form": {
             "type": "服务类型",
             "genericApi": "通用API",
     "elevenlabs": "ElevenLabs",
+    "elevenlabsOAuthMcp": "ElevenLabs OAuth MCP",
             "llmApi": "LLM API",
             "searchApi": "搜索 API",
             "provider": "服务商",

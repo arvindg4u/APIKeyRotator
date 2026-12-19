@@ -6,6 +6,7 @@ import { constantTimeEquals } from '../lib/jwt'
 import { classifySearchError } from '../lib/ratelimit'
 import { upstreamFetch } from '../lib/relay'
 import { forwardWithRotation } from '../lib/forward'
+import { forwardOAuthMcp, isOAuthMcpConfig } from '../lib/oauth-mcp'
 
 // Official Tavily MCP tools, served over the MCP Streamable HTTP transport
 // (JSON-RPC 2.0 over POST, application/json responses). Each tool call is
@@ -336,15 +337,47 @@ function extractProxyKey(c: Context<{ Bindings: Env }>): string {
 
 mcpRoutes.all('/:slug', async (c) => {
   if (c.req.method === 'OPTIONS') return new Response(null, { status: 204 })
-  if (c.req.method !== 'POST') {
-    c.header('Allow', 'POST, OPTIONS')
-    return c.json({ error: 'Method not allowed' }, 405)
-  }
 
   const slug = c.req.param('slug')
   const candidate = extractProxyKey(c)
   if (!candidate || !proxyKeys(c.env).some((key) => constantTimeEquals(key, candidate))) {
     return c.json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'invalid or missing proxy key' } }, 401)
+  }
+
+  const config = await getConfigBySlug(c.env.DB, slug)
+  if (!config || !config.is_active) {
+    return c.json(
+      { jsonrpc: '2.0', id: null, error: { code: -32602, message: `configuration '${slug}' not found or inactive` } },
+      400,
+    )
+  }
+
+  // Official OAuth-protected MCP server: proxy raw JSON-RPC/SSE so the
+  // upstream's complete tool catalogue is always used.
+  if (isOAuthMcpConfig(config)) {
+    return forwardOAuthMcp(c, config)
+  }
+
+  // The old hand-written ElevenLabs tool bridge is retired. Keep the API-key
+  // REST proxy (/proxy/elevenlabs) working, but require the official OAuth MCP
+  // endpoint for MCP clients.
+  if ((config.api_format || '').trim().toLowerCase() === 'elevenlabs') {
+    return c.json(
+      {
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32601,
+          message: 'The hand-written ElevenLabs MCP endpoint was retired; use /mcp/elevenlabs-oauth',
+        },
+      },
+      410,
+    )
+  }
+
+  if (c.req.method !== 'POST') {
+    c.header('Allow', 'POST, OPTIONS')
+    return c.json({ error: 'Method not allowed' }, 405)
   }
 
   const req = (await c.req.json().catch(() => null)) as
@@ -359,13 +392,6 @@ mcpRoutes.all('/:slug', async (c) => {
     return new Response(null, { status: 202 })
   }
 
-  const config = await getConfigBySlug(c.env.DB, slug)
-  if (!config || !config.is_active) {
-    return c.json(
-      { jsonrpc: '2.0', id: req.id, error: { code: -32602, message: `configuration '${slug}' not found or inactive` } },
-      400,
-    )
-  }
   const eleven = isElevenLabsConfig(config)
 
   let result: unknown

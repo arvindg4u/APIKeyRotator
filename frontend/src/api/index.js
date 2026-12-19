@@ -128,6 +128,20 @@ export const clearAllApiKeys = (configId) => {
   return apiClient.delete(`/proxy-configs/${configId}/keys`);
 }
 
+// --- OAuth MCP accounts ---
+
+export const startElevenLabsOAuth = (slug, label) => {
+  return apiClient.post('/oauth/elevenlabs/start', { slug, label });
+}
+
+export const getOAuthCredentials = (slug) => {
+  return apiClient.get('/oauth/elevenlabs/credentials', { params: { slug } });
+}
+
+export const deleteOAuthCredential = (id) => {
+  return apiClient.delete(`/oauth/credentials/${id}`);
+}
+
 // --- 状态页 API (运行时概览 / 流量 / 日志) ---
 
 // 运行时概览: 版本、运行时长、缓存类型、各配置的 Key 冷却情况

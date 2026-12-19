@@ -24,6 +24,9 @@ export interface Env {
   RELAY_SECRET?: string
   RELAY_INCLUDE_DIRECT?: string
   RELAY_FALLBACK_DIRECT?: string
+
+  // OAuth credential vault for the official MCP proxy (AES-GCM key).
+  OAUTH_ENCRYPTION_KEY?: string
 }
 
 export interface APIKey {

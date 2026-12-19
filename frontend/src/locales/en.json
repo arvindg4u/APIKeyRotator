@@ -18,6 +18,28 @@
         "loginSuccess": "Login successful!",
         "loginFailed": "Login failed, please check username and password"
     },
+    "oauth": {
+        "title": "OAuth Accounts",
+        "connect": "Connect OAuth Account",
+        "refresh": "Refresh",
+        "remove": "Remove",
+        "loadFailed": "Failed to load OAuth accounts",
+        "startFailed": "Failed to start OAuth authorization",
+        "labelPrompt": "Account label (e.g. ElevenLabs Account 2)",
+        "labelPlaceholder": "Account label",
+        "labelRequired": "Please enter an account label",
+        "removeConfirm": "Remove OAuth account {label}?",
+        "removeSuccess": "OAuth account removed",
+        "removeFailed": "Failed to remove OAuth account",
+        "columns": {
+            "label": "Label",
+            "account": "Account ID",
+            "status": "Status",
+            "expires": "Expires",
+            "error": "Last Error",
+            "actions": "Actions"
+        }
+    },
     "dashboard": {
         "title": "Proxy Service Configuration",
         "createButton": "Create New Service",
@@ -38,12 +60,14 @@
             "copy": "Copy URL",
             "edit": "Edit",
             "manageKeys": "Manage Keys",
-            "models": "Models"
+            "models": "Models",
+            "oauthAccounts": "OAuth Accounts"
         },
         "form": {
             "type": "Service Type",
             "genericApi": "Generic API",
     "elevenlabs": "ElevenLabs",
+    "elevenlabsOAuthMcp": "ElevenLabs OAuth MCP",
             "llmApi": "LLM API",
             "searchApi": "Search API",
             "provider": "Provider",

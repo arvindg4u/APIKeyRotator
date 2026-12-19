@@ -46,6 +46,7 @@
             <el-button size="small" type="primary" @click="handleCopy(scope.row)">{{ $t('dashboard.actions.copy') }}</el-button>
             <el-button size="small" @click="handleEdit(scope.row)">{{ $t('dashboard.actions.edit') }}</el-button>
             <el-button size="small" type="primary" @click="openKeyManager(scope.row)">{{ $t('dashboard.actions.manageKeys') }}</el-button>
+            <el-button v-if="scope.row.api_format === 'elevenlabs_mcp'" size="small" @click="openOAuthManager(scope.row)">{{ $t('dashboard.actions.oauthAccounts') }}</el-button>
             <el-button v-if="scope.row.config_type === 'LLM'" size="small" @click="openModelList(scope.row)">{{ $t('dashboard.actions.models') }}</el-button>
            </div>
          </template>
@@ -79,6 +80,7 @@
             <el-button size="small" type="primary" @click="handleCopy(config)">{{ $t('dashboard.actions.copy') }}</el-button>
             <el-button size="small" @click="handleEdit(config)">{{ $t('dashboard.actions.edit') }}</el-button>
             <el-button size="small" type="primary" @click="openKeyManager(config)">{{ $t('dashboard.actions.manageKeys') }}</el-button>
+            <el-button v-if="config.api_format === 'elevenlabs_mcp'" size="small" @click="openOAuthManager(config)">{{ $t('dashboard.actions.oauthAccounts') }}</el-button>
             <el-button v-if="config.config_type === 'LLM'" size="small" @click="openModelList(config)">{{ $t('dashboard.actions.models') }}</el-button>
           </div>
         </div>
@@ -109,9 +111,10 @@
             <el-select v-model="configForm.api_format">
               <el-option :label="$t('dashboard.form.genericApi')" value="generic" />
               <el-option :label="$t('dashboard.form.elevenlabs')" value="elevenlabs" />
+              <el-option :label="$t('dashboard.form.elevenlabsOAuthMcp')" value="elevenlabs_mcp" />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="configForm.api_format !== 'elevenlabs'" :label="$t('dashboard.form.method')" prop="method">
+          <el-form-item v-if="!isPresetGeneric" :label="$t('dashboard.form.method')" prop="method">
             <el-select v-model="configForm.method" :placeholder="$t('dashboard.form.methodPlaceholder')">
               <el-option label="GET" value="GET" />
               <el-option label="POST" value="POST" />
@@ -167,7 +170,7 @@
           </el-form-item>
         </div>
 
-        <div v-if="configForm.config_type !== 'SEARCH' && !(configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs')">
+        <div v-if="configForm.config_type !== 'SEARCH' && !isPresetGeneric">
           <el-form-item :label="$t('dashboard.form.keyLocation')" prop="api_key_location">
             <el-select v-model="configForm.api_key_location" :placeholder="llmKeyLocationPlaceholder">
               <el-option label="Header" value="header" />
@@ -218,6 +221,12 @@
       :config-name="selectedModelConfig.name"
     />
 
+    <OAuthAccounts
+      v-if="oauthManagerVisible"
+      v-model="oauthManagerVisible"
+      :config="selectedOAuthConfig"
+    />
+
   </div>
 </template>
 
@@ -235,6 +244,7 @@ import { ElMessage } from 'element-plus'
 import { QuestionFilled } from '@element-plus/icons-vue'
 import KeyManager from '../components/KeyManager.vue'
 import ModelList from '../components/ModelList.vue'
+import OAuthAccounts from '../components/OAuthAccounts.vue'
 
 const { t } = useI18n()
 
@@ -246,6 +256,9 @@ const editingConfigId = ref(null)
 
 const isEditMode = computed(() => dialogMode.value === 'edit')
 const dialogTitle = computed(() => isEditMode.value ? t('dashboard.editTitle') : t('dashboard.createTitle'))
+const isPresetGeneric = computed(() =>
+  configForm.config_type === 'GENERIC' && ['elevenlabs', 'elevenlabs_mcp'].includes(configForm.api_format),
+)
 
 const llmKeyLocationPlaceholder = computed(() => {
   return configForm.config_type === 'LLM'
@@ -294,20 +307,27 @@ watch(() => configForm.config_type, (type) => {
       configForm.api_format = 'openai_compatible'
     }
   } else if (type === 'GENERIC') {
-    if (!['generic', 'elevenlabs'].includes(configForm.api_format)) {
+    if (!['generic', 'elevenlabs', 'elevenlabs_mcp'].includes(configForm.api_format)) {
       configForm.api_format = 'generic'
     }
     if (configForm.api_format === 'elevenlabs' && !configForm.target_url) {
       configForm.target_url = 'https://api.elevenlabs.io'
     }
+    if (configForm.api_format === 'elevenlabs_mcp' && !configForm.target_url) {
+      configForm.target_url = 'https://api.elevenlabs.io/v1/mcp'
+    }
   }
 })
 
-// ElevenLabs provider preset: one target base and the raw xi-api-key header;
-// the backend accepts any HTTP method for this preset.
+// ElevenLabs API preset uses xi-api-key; ElevenLabs OAuth MCP uses the official
+// hosted MCP endpoint and OAuth credentials instead of an API key.
 watch(() => configForm.api_format, (format) => {
-  if (configForm.config_type === 'GENERIC' && format === 'elevenlabs' && !configForm.target_url) {
+  if (configForm.config_type !== 'GENERIC') return
+  if (format === 'elevenlabs' && !configForm.target_url) {
     configForm.target_url = 'https://api.elevenlabs.io'
+  }
+  if (format === 'elevenlabs_mcp' && !configForm.target_url) {
+    configForm.target_url = 'https://api.elevenlabs.io/v1/mcp'
   }
 })
 
@@ -316,11 +336,11 @@ const formRules = computed(() => ({
   config_type: [{ required: true, message: t('dashboard.form.validation.type') }],
   name: [{ required: true, message: t('dashboard.form.validation.name'), trigger: 'blur' }],
   slug: [{ required: true, message: t('dashboard.form.validation.slug'), trigger: 'blur' }],
-  method: [{ required: configForm.config_type === 'GENERIC' && configForm.api_format !== 'elevenlabs', message: t('dashboard.form.validation.method') }],
+  method: [{ required: configForm.config_type === 'GENERIC' && !isPresetGeneric.value, message: t('dashboard.form.validation.method') }],
   target_url: [{ required: configForm.config_type === 'GENERIC', message: t('dashboard.form.validation.targetUrl'), trigger: 'blur' }],
   target_base_url: [{ required: configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH', message: t('dashboard.form.validation.targetBaseUrl'), trigger: 'blur' }],
-  api_key_location: [{ required: configForm.config_type === 'GENERIC' && configForm.api_format !== 'elevenlabs', message: t('dashboard.form.validation.keyLocation') }],
-  api_key_name: [{ required: configForm.config_type === 'GENERIC' && configForm.api_format !== 'elevenlabs', message: t('dashboard.form.validation.keyName'), trigger: 'blur' }],
+  api_key_location: [{ required: configForm.config_type === 'GENERIC' && !isPresetGeneric.value, message: t('dashboard.form.validation.keyLocation') }],
+  api_key_name: [{ required: configForm.config_type === 'GENERIC' && !isPresetGeneric.value, message: t('dashboard.form.validation.keyName'), trigger: 'blur' }],
 }))
 
 const keyManagerVisible = ref(false)
@@ -337,6 +357,13 @@ const selectedModelConfig = ref(null)
 const openModelList = (row) => {
   selectedModelConfig.value = row
   modelDialogVisible.value = true
+}
+
+const oauthManagerVisible = ref(false)
+const selectedOAuthConfig = ref(null)
+const openOAuthManager = (row) => {
+  selectedOAuthConfig.value = row
+  oauthManagerVisible.value = true
 }
 
 // 用于存储从后端获取的公共配置
@@ -378,18 +405,19 @@ const submitForm = async () => {
     if (valid) {
       formLoading.value = true;
       try {
-        const isElevenLabs = configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs';
+        const isElevenLabsApi = configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs';
+        const isElevenLabsOAuth = configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs_mcp';
         const payload = {
           name: configForm.name,
           slug: configForm.slug,
           config_type: configForm.config_type,
           is_active: configForm.is_active,
-          method: configForm.config_type === 'GENERIC' && !isElevenLabs ? configForm.method : null,
+          method: configForm.config_type === 'GENERIC' && !isElevenLabsApi && !isElevenLabsOAuth ? configForm.method : null,
           target_url: configForm.config_type === 'GENERIC' ? configForm.target_url : null,
-          api_key_location: configForm.config_type === 'SEARCH' ? 'header' : (isElevenLabs ? 'header' : configForm.api_key_location),
-          api_key_name: configForm.config_type === 'SEARCH' ? 'Authorization' : (isElevenLabs ? 'xi-api-key' : configForm.api_key_name),
+          api_key_location: configForm.config_type === 'SEARCH' ? 'header' : (isElevenLabsApi ? 'header' : (isElevenLabsOAuth ? null : configForm.api_key_location)),
+          api_key_name: configForm.config_type === 'SEARCH' ? 'Authorization' : (isElevenLabsApi ? 'xi-api-key' : (isElevenLabsOAuth ? null : configForm.api_key_name)),
           extra_headers: configForm.extra_headers || null,
-          api_format: configForm.config_type === 'GENERIC' ? (isElevenLabs ? 'elevenlabs' : null) : (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH' ? configForm.api_format : null),
+          api_format: configForm.config_type === 'GENERIC' ? (isElevenLabsApi ? 'elevenlabs' : (isElevenLabsOAuth ? 'elevenlabs_mcp' : null)) : (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH' ? configForm.api_format : null),
           output_format: configForm.config_type === 'LLM' ? configForm.output_format : null,
           target_base_url: (configForm.config_type === 'LLM' || configForm.config_type === 'SEARCH') ? configForm.target_base_url : null,
         };
@@ -425,11 +453,16 @@ const handleEdit = (row) => {
   Object.assign(configForm, row);
   if (configForm.config_type === 'GENERIC') {
     // GORM's api_format column default is openai_compatible; normalize old
-    // GENERIC rows to the generic preset unless they are explicitly ElevenLabs.
-    configForm.api_format = configForm.api_format === 'elevenlabs' ? 'elevenlabs' : 'generic';
+    // GENERIC rows while preserving the explicit provider presets.
+    if (!['elevenlabs', 'elevenlabs_mcp'].includes(configForm.api_format)) {
+      configForm.api_format = 'generic';
+    }
   }
   if (configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs' && !configForm.target_url) {
     configForm.target_url = 'https://api.elevenlabs.io';
+  }
+  if (configForm.config_type === 'GENERIC' && configForm.api_format === 'elevenlabs_mcp' && !configForm.target_url) {
+    configForm.target_url = 'https://api.elevenlabs.io/v1/mcp';
   }
 
   dialogVisible.value = true;
