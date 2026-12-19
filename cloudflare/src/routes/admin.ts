@@ -11,7 +11,7 @@ import {
   getOAuthCredential,
   listOAuthCredentials,
 } from '../lib/oauth'
-import { startElevenLabsOAuth } from './oauth'
+import { completeElevenLabsCallback, startElevenLabsOAuth } from './oauth'
 import {
   modelsEndpoint,
   staticModelHeaders,
@@ -256,6 +256,35 @@ protectedApp.post('/oauth/elevenlabs/start', async (c) => {
       slug,
       label,
     })
+  } catch (error) {
+    return c.json({ error: String(error) }, 502)
+  }
+})
+
+// Completes a callback URL copied from a browser that cannot reach the
+// dashboard (remote/SSH/another device). The one-time state in D1 still
+// protects the exchange.
+protectedApp.post('/oauth/elevenlabs/complete', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as
+    | { url?: string; code?: string; state?: string; iss?: string }
+    | null
+  let code = typeof body?.code === 'string' ? body.code : ''
+  let state = typeof body?.state === 'string' ? body.state : ''
+  let iss = typeof body?.iss === 'string' ? body.iss : undefined
+  if (typeof body?.url === 'string' && body.url.trim()) {
+    try {
+      const parsed = new URL(body.url.trim())
+      code = parsed.searchParams.get('code') || code
+      state = parsed.searchParams.get('state') || state
+      iss = parsed.searchParams.get('iss') || iss
+    } catch {
+      return c.json({ error: 'invalid callback URL' }, 400)
+    }
+  }
+  if (!code || !state) return c.json({ error: 'callback URL must contain code and state' }, 400)
+  try {
+    const result = await completeElevenLabsCallback(c.env, code, state, iss, c.req.url)
+    return c.json({ success: true, credential_id: result.credentialId, label: result.label })
   } catch (error) {
     return c.json({ error: String(error) }, 502)
   }

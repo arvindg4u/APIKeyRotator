@@ -21,6 +21,12 @@
     "oauth": {
         "title": "OAuth Accounts",
         "connect": "Connect OAuth Account",
+        "pasteCallback": "Paste callback URL",
+        "pastePrompt": "Paste the full callback URL from your browser",
+        "pasteRequired": "Please paste the callback URL",
+        "completeSuccess": "OAuth account connected: {label}",
+        "completeFailed": "Failed to complete OAuth callback",
+        "success": "OAuth account connected",
         "refresh": "Refresh",
         "remove": "Remove",
         "loadFailed": "Failed to load OAuth accounts",

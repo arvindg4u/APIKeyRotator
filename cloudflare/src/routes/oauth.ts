@@ -18,6 +18,31 @@ oauthRoutes.get('/client-metadata.json', (c) => {
   return c.json(clientMetadataDocument(c.env, c.req.url))
 })
 
+export async function completeElevenLabsCallback(
+  env: Env,
+  code: string,
+  state: string,
+  iss: string | undefined,
+  requestUrl?: string,
+): Promise<{ credentialId: number; label: string | null }> {
+  const consumed = await consumeOAuthState(env, state)
+  if (!consumed) throw new Error('OAuth state expired or already used')
+  if (iss && iss.replace(/\/$/, '') !== consumed.row.issuer.replace(/\/$/, '')) {
+    throw new Error('OAuth issuer mismatch')
+  }
+  const exchanged = await exchangeAuthorizationCode(env, consumed.row, code, consumed.verifier, requestUrl)
+  const credentialId = await storeOAuthCredential(
+    env,
+    consumed.row.proxy_config_id,
+    consumed.row,
+    exchanged.access,
+    exchanged.refresh,
+    exchanged.expiresAt,
+    exchanged.scope,
+  )
+  return { credentialId, label: consumed.row.label }
+}
+
 oauthRoutes.get('/elevenlabs/callback', async (c) => {
   const code = c.req.query('code')
   const state = c.req.query('state')
@@ -34,28 +59,19 @@ oauthRoutes.get('/elevenlabs/callback', async (c) => {
   }
   if (!code || !state) return c.html('<h1>Missing OAuth code/state</h1>', 400)
 
-  const consumed = await consumeOAuthState(c.env, state)
-  if (!consumed) return c.html('<h1>OAuth state expired or already used</h1>', 400)
-  if (iss && iss.replace(/\/$/, '') !== consumed.row.issuer.replace(/\/$/, '')) {
-    return c.html('<h1>OAuth issuer mismatch</h1>', 400)
-  }
-
   try {
-    const exchanged = await exchangeAuthorizationCode(c.env, consumed.row, code, consumed.verifier, c.req.url)
-    const id = await storeOAuthCredential(
-      c.env,
-      consumed.row.proxy_config_id,
-      consumed.row,
-      exchanged.access,
-      exchanged.refresh,
-      exchanged.expiresAt,
-      exchanged.scope,
+    const { credentialId } = await completeElevenLabsCallback(c.env, code, state, iss, c.req.url)
+    const target = `${base}/?oauth=success&credential=${credentialId}`
+    return c.html(
+      `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${escapeHtml(target)}"><title>ElevenLabs connected</title></head><body style="font-family:system-ui;padding:2rem"><h2>ElevenLabs account connected</h2><p>Returning to the dashboard…</p><p><a href="${escapeHtml(target)}">Open dashboard</a></p><script>window.location.replace(${JSON.stringify(target)})</script></body></html>`,
+      200,
+      { 'Cache-Control': 'no-store' },
     )
-    return c.redirect(`${base}/?oauth=success&credential=${id}`, 302)
   } catch (error) {
     return c.html(
       `<h1>ElevenLabs token exchange failed</h1><p>${escapeHtml(String(error))}</p><p><a href="${base}/">Return to API Key Rotator</a></p>`,
       502,
+      { 'Cache-Control': 'no-store' },
     )
   }
 })

@@ -138,6 +138,10 @@ export const getOAuthCredentials = (slug) => {
   return apiClient.get('/oauth/elevenlabs/credentials', { params: { slug } });
 }
 
+export const completeElevenLabsOAuth = (url) => {
+  return apiClient.post('/oauth/elevenlabs/complete', { url });
+}
+
 export const deleteOAuthCredential = (id) => {
   return apiClient.delete(`/oauth/credentials/${id}`);
 }

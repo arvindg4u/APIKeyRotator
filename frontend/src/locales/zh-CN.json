@@ -21,6 +21,12 @@
     "oauth": {
         "title": "OAuth 账号",
         "connect": "连接 OAuth 账号",
+        "pasteCallback": "粘贴回调 URL",
+        "pastePrompt": "粘贴浏览器地址栏中的完整回调 URL",
+        "pasteRequired": "请粘贴回调 URL",
+        "completeSuccess": "OAuth 账号已连接：{label}",
+        "completeFailed": "完成 OAuth 回调失败",
+        "success": "OAuth 账号已连接",
         "refresh": "刷新",
         "remove": "删除",
         "loadFailed": "加载 OAuth 账号失败",

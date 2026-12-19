@@ -10,6 +10,7 @@
       <el-button type="primary" :loading="starting" @click="connectAccount">
         {{ $t('oauth.connect') }}
       </el-button>
+      <el-button :loading="pasting" @click="pasteCallback">{{ $t('oauth.pasteCallback') }}</el-button>
       <el-button :loading="loading" @click="load">{{ $t('oauth.refresh') }}</el-button>
     </div>
 
@@ -44,7 +45,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getOAuthCredentials, startElevenLabsOAuth, deleteOAuthCredential } from '../api'
+import { getOAuthCredentials, startElevenLabsOAuth, completeElevenLabsOAuth, deleteOAuthCredential } from '../api'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -55,6 +56,7 @@ defineEmits(['update:modelValue'])
 const { t } = useI18n()
 const loading = ref(false)
 const starting = ref(false)
+const pasting = ref(false)
 const credentials = ref([])
 
 const load = async () => {
@@ -99,6 +101,31 @@ const connectAccount = async () => {
     }
   } finally {
     starting.value = false
+  }
+}
+
+const pasteCallback = async () => {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      t('oauth.pastePrompt'),
+      t('oauth.pasteCallback'),
+      {
+        confirmButtonText: t('common.confirm'),
+        cancelButtonText: t('common.cancel'),
+        inputPlaceholder: 'https://api-key-rotator.../oauth/elevenlabs/callback?code=...&state=...',
+        inputValidator: (v) => !!(v && v.trim()) || t('oauth.pasteRequired'),
+      },
+    )
+    pasting.value = true
+    const response = await completeElevenLabsOAuth(value.trim())
+    ElMessage.success(t('oauth.completeSuccess', { label: response.data.label || '' }))
+    await load()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.response?.data?.error || t('oauth.completeFailed'))
+    }
+  } finally {
+    pasting.value = false
   }
 }
 

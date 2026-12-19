@@ -379,6 +379,13 @@ const fetchConfigs = async () => {
     loading.value = true
     const response = await getAllConfigs()
     configs.value = response.data
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('oauth') === 'success') {
+      ElMessage.success(t('oauth.success'))
+      const oauthConfig = configs.value.find((cfg) => cfg.api_format === 'elevenlabs_mcp')
+      if (oauthConfig) openOAuthManager(oauthConfig)
+      window.history.replaceState({}, '', window.location.pathname)
+    }
   } catch (error) {
     ElMessage.error(t('dashboard.messages.loadFailed'))
   } finally {
