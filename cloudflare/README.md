@@ -53,6 +53,25 @@ It serves the official Tavily tools over MCP Streamable HTTP (protocol `2025-06-
 The local Docker deployment is untouched; this is a parallel deployment with its own
 D1 database and its own copy of the proxy configs/keys.
 
+## ElevenLabs MCP endpoint (pooled API keys)
+
+Point an MCP client at the ElevenLabs config slug with the global proxy key:
+
+```
+URL:     https://api-key-rotator.rvndkaswan.workers.dev/mcp/elevenlabs
+Headers: Authorization: Bearer <GLOBAL_PROXY_KEY>
+```
+
+The same `/mcp/:slug` route auto-detects `api_format = "elevenlabs"` and serves MCP Streamable HTTP (`2025-06-18`) tools backed by the pooled REST API:
+
+- `elevenlabs_list_models`
+- `elevenlabs_list_voices`
+- `elevenlabs_get_voice`
+- `elevenlabs_get_subscription`
+- `elevenlabs_text_to_speech` (returns MCP `audio` content with base64 audio + metadata)
+
+Every tool call goes through `forwardWithRotation`, so `401`/`403`/`429`/`402` rotation and credit cooldowns apply. Use stock voices for pooled calls; custom/cloned voices are account-scoped. The local Go backend's `/mcp/:slug` remains Tavily-only.
+
 ## Egress relays (Worker egress IP diversity)
 
 Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave from Cloudflare's shared IP ranges. When an upstream rate-limits that network there is no other IP to switch to. The Worker therefore routes upstream calls (`/llm`, `/proxy`, `/search`, `/mcp`, admin model listing) through an **authenticated relay running on our own VMs**, so the upstream sees the VM's IP.

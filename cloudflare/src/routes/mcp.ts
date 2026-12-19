@@ -5,6 +5,7 @@ import { cooldownSettings, defaultUserAgent, proxyKeys, rotator } from '../lib/e
 import { constantTimeEquals } from '../lib/jwt'
 import { classifySearchError } from '../lib/ratelimit'
 import { upstreamFetch } from '../lib/relay'
+import { forwardWithRotation } from '../lib/forward'
 
 // Official Tavily MCP tools, served over the MCP Streamable HTTP transport
 // (JSON-RPC 2.0 over POST, application/json responses). Each tool call is
@@ -19,6 +20,13 @@ const INSTRUCTIONS =
   'Search the web with Tavily through a rotating key pool. Use tavily_search first; ' +
   'read a promising page with tavily_extract; use tavily_map or tavily_crawl for site ' +
   'structure; tavily_research for deep multi-source research.'
+
+const ELEVENLABS_INSTRUCTIONS =
+  'Use ElevenLabs through a rotating user-API-key pool. List models and voices first; ' +
+  'call elevenlabs_text_to_speech with a real voice_id and text. TTS returns audio content ' +
+  'plus metadata. Custom/cloned voices are account-scoped, so prefer stock voices for pooled use.'
+
+const ELEVENLABS_BASE = 'https://api.elevenlabs.io'
 
 const TAVILY_ENDPOINTS = ['/search', '/extract', '/crawl', '/map', '/research', '/feedback']
 
@@ -128,6 +136,139 @@ function toolError(text: string): Record<string, unknown> {
   return { content: [{ type: 'text', text }], isError: true }
 }
 
+function isElevenLabsConfig(config: ProxyConfig): boolean {
+  return (config.api_format || '').trim().toLowerCase() === 'elevenlabs' ||
+    (config.config_type || '').trim().toUpperCase() === 'ELEVENLABS'
+}
+
+function elevenLabsRoot(config: ProxyConfig): string {
+  return (config.target_url || ELEVENLABS_BASE).trim().replace(/\/+$/, '')
+}
+
+function base64FromBytes(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const part = bytes.subarray(i, i + chunk)
+    for (let j = 0; j < part.length; j++) binary += String.fromCharCode(part[j])
+  }
+  return btoa(binary)
+}
+
+async function callElevenLabs(
+  env: Env,
+  config: ProxyConfig,
+  method: string,
+  path: string,
+  body: string | null,
+  executionCtx: { waitUntil(promise: Promise<unknown>): void },
+): Promise<{ status: number; contentType: string; buffer: ArrayBuffer }> {
+  const target = new URL(`${elevenLabsRoot(config)}${path}`)
+  const accept = path.startsWith('/v1/text-to-speech/') ? 'audio/mpeg, application/json' : 'application/json'
+  const headers = new Headers({ Accept: accept })
+  if (body !== null) headers.set('Content-Type', 'application/json')
+  const res = await forwardWithRotation({
+    env,
+    config,
+    method,
+    target,
+    headers,
+    body: body === null ? null : (new TextEncoder().encode(body).buffer as ArrayBuffer),
+    executionCtx,
+  })
+  return {
+    status: res.status,
+    contentType: res.headers.get('content-type') || '',
+    buffer: await res.arrayBuffer(),
+  }
+}
+
+async function runElevenLabsToolCall(
+  env: Env,
+  config: ProxyConfig,
+  name: string,
+  args: Record<string, unknown>,
+  executionCtx: { waitUntil(promise: Promise<unknown>): void },
+): Promise<Record<string, unknown>> {
+  const textOf = (buffer: ArrayBuffer) => new TextDecoder().decode(buffer).slice(0, MAX_BODY)
+
+  if (name === 'elevenlabs_list_models') {
+    const res = await callElevenLabs(env, config, 'GET', '/v1/models', null, executionCtx)
+    if (res.status < 200 || res.status >= 300) return toolError(`ElevenLabs API error (${res.status}): ${textOf(res.buffer)}`)
+    return toolText(textOf(res.buffer))
+  }
+
+  if (name === 'elevenlabs_list_voices') {
+    const params = new URLSearchParams()
+    const search = typeof args.search === 'string' ? args.search.trim() : ''
+    if (search) params.set('search', search)
+    const pageSize = Number(args.page_size)
+    if (Number.isFinite(pageSize) && pageSize > 0) params.set('page_size', String(Math.min(100, Math.floor(pageSize))))
+    const query = params.toString()
+    const res = await callElevenLabs(env, config, 'GET', `/v1/voices${query ? `?${query}` : ''}`, null, executionCtx)
+    if (res.status < 200 || res.status >= 300) return toolError(`ElevenLabs API error (${res.status}): ${textOf(res.buffer)}`)
+    return toolText(textOf(res.buffer))
+  }
+
+  if (name === 'elevenlabs_get_voice') {
+    const voiceId = typeof args.voice_id === 'string' ? args.voice_id.trim() : ''
+    if (!voiceId) return toolError('elevenlabs_get_voice requires voice_id')
+    const res = await callElevenLabs(env, config, 'GET', `/v1/voices/${encodeURIComponent(voiceId)}`, null, executionCtx)
+    if (res.status < 200 || res.status >= 300) return toolError(`ElevenLabs API error (${res.status}): ${textOf(res.buffer)}`)
+    return toolText(textOf(res.buffer))
+  }
+
+  if (name === 'elevenlabs_get_subscription') {
+    const res = await callElevenLabs(env, config, 'GET', '/v1/user/subscription', null, executionCtx)
+    if (res.status < 200 || res.status >= 300) return toolError(`ElevenLabs API error (${res.status}): ${textOf(res.buffer)}`)
+    return toolText(textOf(res.buffer))
+  }
+
+  if (name === 'elevenlabs_text_to_speech') {
+    const voiceId = typeof args.voice_id === 'string' ? args.voice_id.trim() : ''
+    const text = typeof args.text === 'string' ? args.text : ''
+    if (!voiceId) return toolError('elevenlabs_text_to_speech requires voice_id')
+    if (!text.trim()) return toolError('elevenlabs_text_to_speech requires text')
+
+    const body: Record<string, unknown> = { text }
+    if (typeof args.model_id === 'string' && args.model_id.trim()) body.model_id = args.model_id.trim()
+    if (args.voice_settings && typeof args.voice_settings === 'object') body.voice_settings = args.voice_settings
+
+    const params = new URLSearchParams()
+    if (typeof args.output_format === 'string' && args.output_format.trim()) {
+      params.set('output_format', args.output_format.trim())
+    }
+    const query = params.toString()
+    const res = await callElevenLabs(
+      env,
+      config,
+      'POST',
+      `/v1/text-to-speech/${encodeURIComponent(voiceId)}${query ? `?${query}` : ''}`,
+      JSON.stringify(body),
+      executionCtx,
+    )
+    if (res.status < 200 || res.status >= 300) return toolError(`ElevenLabs API error (${res.status}): ${textOf(res.buffer)}`)
+
+    const mimeType = (res.contentType.split(';')[0] || 'audio/mpeg').trim()
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Generated ${res.buffer.byteLength} bytes of ${mimeType} audio for voice ${voiceId}.`,
+        },
+        {
+          type: 'audio',
+          data: base64FromBytes(res.buffer),
+          mimeType,
+        },
+      ],
+    }
+  }
+
+  return toolError(`unknown ElevenLabs tool: ${name}`)
+}
+
 const ENDPOINT_FOR_TOOL: Record<string, string> = {
   tavily_search: 'search',
   tavily_extract: 'extract',
@@ -218,6 +359,15 @@ mcpRoutes.all('/:slug', async (c) => {
     return new Response(null, { status: 202 })
   }
 
+  const config = await getConfigBySlug(c.env.DB, slug)
+  if (!config || !config.is_active) {
+    return c.json(
+      { jsonrpc: '2.0', id: req.id, error: { code: -32602, message: `configuration '${slug}' not found or inactive` } },
+      400,
+    )
+  }
+  const eleven = isElevenLabsConfig(config)
+
   let result: unknown
   let error: { code: number; message: string } | undefined
 
@@ -226,15 +376,18 @@ mcpRoutes.all('/:slug', async (c) => {
       result = {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: 'api-key-rotator-tavily', version: '1.0.0' },
-        instructions: INSTRUCTIONS,
+        serverInfo: {
+          name: eleven ? 'api-key-rotator-elevenlabs' : 'api-key-rotator-tavily',
+          version: '1.0.0',
+        },
+        instructions: eleven ? ELEVENLABS_INSTRUCTIONS : INSTRUCTIONS,
       }
       break
     case 'ping':
       result = {}
       break
     case 'tools/list':
-      result = { tools: tavilyTools() }
+      result = { tools: eleven ? elevenLabsTools() : tavilyTools() }
       break
     case 'tools/call': {
       const params = (req.params ?? {}) as { name?: string; arguments?: Record<string, unknown> }
@@ -242,7 +395,9 @@ mcpRoutes.all('/:slug', async (c) => {
         error = { code: -32602, message: 'missing tool name' }
         break
       }
-      result = await runToolCall(c.env, slug, params.name, params.arguments ?? {})
+      result = eleven
+        ? await runElevenLabsToolCall(c.env, config, params.name, params.arguments ?? {}, c.executionCtx)
+        : await runToolCall(c.env, slug, params.name, params.arguments ?? {})
       break
     }
     default:
@@ -251,6 +406,64 @@ mcpRoutes.all('/:slug', async (c) => {
 
   return c.json(error ? { jsonrpc: '2.0', id: req.id, error } : { jsonrpc: '2.0', id: req.id, result })
 })
+
+function elevenLabsTools(): unknown[] {
+  return [
+    {
+      name: 'elevenlabs_list_models',
+      description: 'List ElevenLabs models available to the pooled account (text-to-speech, voice conversion, etc.).',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      name: 'elevenlabs_list_voices',
+      description: 'List voices available to the pooled account. Use this to get a stock voice_id for text-to-speech.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          search: { type: 'string', description: 'Optional voice name/description search.' },
+          page_size: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum voices to return.' },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'elevenlabs_get_voice',
+      description: 'Get details for one voice by voice_id.',
+      inputSchema: {
+        type: 'object',
+        properties: { voice_id: { type: 'string', description: 'ElevenLabs voice_id.' } },
+        required: ['voice_id'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'elevenlabs_get_subscription',
+      description: 'Get the pooled account subscription/credit information (useful for checking remaining credits).',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    {
+      name: 'elevenlabs_text_to_speech',
+      description:
+        'Generate speech with ElevenLabs using a stock/pooled voice. Returns MCP audio content (base64) plus metadata. ' +
+        'Stock voices are recommended for pools; account-scoped cloned voices may not exist on the next account.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          voice_id: { type: 'string', description: 'Voice ID from elevenlabs_list_voices.' },
+          text: { type: 'string', description: 'Text to synthesize.' },
+          model_id: { type: 'string', description: 'Optional model ID, e.g. eleven_multilingual_v2 or eleven_v4.' },
+          output_format: { type: 'string', description: 'Optional ElevenLabs output format, e.g. mp3_44100_128.' },
+          voice_settings: {
+            type: 'object',
+            description: 'Optional ElevenLabs voice_settings object (stability, similarity_boost, style, use_speaker_boost).',
+          },
+        },
+        required: ['voice_id', 'text'],
+        additionalProperties: false,
+      },
+    },
+  ]
+}
 
 function tavilyTools(): unknown[] {
   return [
