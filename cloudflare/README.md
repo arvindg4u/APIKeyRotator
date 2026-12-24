@@ -120,10 +120,8 @@ Cloudflare Workers `fetch()` cannot use a proxy, and outbound requests leave fro
 
 ## Free-plan constraints this design respects
 
-- 10 ms CPU per request → pass-through routes buffer the body without parsing it. LLM
-  routes auto-convert Gemini client requests (`/v1beta/models/...:generateContent` and
-  `:streamGenerateContent`, including tool/function calling) to OpenAI-compatible
-  upstreams; the converter only runs when the request needs it.
+- 10 ms CPU per request → the proxy **buffers the body but never parses it**; no format
+  conversion (openai ↔ anthropic ↔ gemini) in this version.
 - 50 subrequests per invocation → at most 45 key attempts per request.
 - 100,000 requests/day per account.
 - D1: 500 MB per database, 2 MB per row.
@@ -222,9 +220,8 @@ Alternatively, add the service and keys through the admin UI.
 
 ## What is intentionally different from the Go backend
 
-- Gemini client format conversion is supported on LLM routes (auto-detected on
-  `/v1beta/models/...` paths, including tools/function calls). Other non-Gemini
-  format combinations remain OpenAI-compatible passthrough.
+- No `openai ↔ anthropic ↔ gemini` request/response conversion (CPU budget). OpenAI-
+  compatible passthrough covers tokenharbor, Kilo, OpenRouter, etc.
 - Rotation/cooldown state lives in a Durable Object instead of the memory cache, so it
   is consistent and survives isolate restarts.
 - Status telemetry is per-config in the Durable Object and aggregated by the admin API.
