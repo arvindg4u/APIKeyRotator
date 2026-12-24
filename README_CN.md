@@ -12,7 +12,7 @@
 - 🎯 **代理服务**: 为不同类型的API提供统一的代理接口，简化客户端集成
 - 🔎 **搜索 API 轮换**: 提供 Tavily 兼容的 `/search` 接口，在多个搜索账号间轮换；某个账号额度耗尽时将其挂起，自动改用下一个账号
 - 🧰 **MCP 工具**: 通过 MCP Streamable HTTP 在 `/mcp/:slug` 暴露 Tavily 官方工具，方便 Agent 框架以 MCP 工具形式使用搜索
-- 📊 **管理界面**: 基于Vue3的现代化Web管理界面，支持中英双语
+- 📊 **管理界面**: 基于 Vue 3 的现代化管理界面，支持深色/浅色主题、手机/平板/桌面自适应、中英双语、服务端脱敏密钥、密码确认导出，以及按服务或全局清除冷却中密钥
 - 🔒 **安全认证**: JWT令牌认证和代理密钥验证
 - 🏗️ **灵活架构**: 支持SQLite/MySQL数据库和内存/Redis缓存
 - 🛰️ **出口 IP 池**: 通过多个 HTTP CONNECT 代理（例如 WireGuard 出口虚拟机）转发上游流量；请求在池内轮询，按 Key 保持粘性亲和，并自动冷却出错的出口 IP
@@ -156,7 +156,7 @@ docker-compose -f docker-compose.enterprise.yml up -d
 ### 🛠️ 技术栈
 
 - **后端**: Go + Gin框架 + GORM ORM
-- **前端**: Vue 3 + JavaScript + Element Plus + Vue Router + Vue I18n
+- **前端**: Vue 3 + JavaScript + Lucide Vue + Vue Router + 轻量自定义 i18n
 - **数据库**: MySQL 8.0+（企业级）/ SQLite（轻量级）
 - **缓存**: Redis 6.0+（企业级）/ 内存缓存（轻量级）
 - **容器化**: Docker + Docker Compose

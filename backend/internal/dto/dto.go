@@ -1,6 +1,9 @@
 package dto
 
-import "api-key-rotator/backend/internal/models"
+import (
+	"api-key-rotator/backend/internal/models"
+	"api-key-rotator/backend/internal/utils"
+)
 
 // LoginRequest 登录请求
 type LoginRequest struct {
@@ -51,33 +54,58 @@ type APIKeyStatusUpdate struct {
 	IsActive bool `json:"is_active"`
 }
 
+// APIKeyResponse 管理接口返回的脱敏密钥响应。
+type APIKeyResponse struct {
+	ID            int32  `json:"id"`
+	ProxyConfigID int32  `json:"proxy_config_id"`
+	KeyValue      string `json:"key_value"`
+	KeyMasked     string `json:"key_masked"`
+	IsActive      bool   `json:"is_active"`
+}
+
+// ToAPIKeyResponse converts a stored key into the masked admin response shape.
+func ToAPIKeyResponse(key models.APIKey) APIKeyResponse {
+	masked := utils.MaskAPIKeyDefault(key.KeyValue)
+	return APIKeyResponse{
+		ID:            key.ID,
+		ProxyConfigID: key.ProxyConfigID,
+		KeyValue:      masked,
+		KeyMasked:     masked,
+		IsActive:      key.IsActive,
+	}
+}
+
 // ProxyConfigResponse 代理配置的统一响应
 type ProxyConfigResponse struct {
-	ID             int32           `json:"id"`
-	Name           string          `json:"name"`
-	Slug           string          `json:"slug"`
-	ConfigType     string          `json:"config_type"`
-	APIKeyLocation *string         `json:"api_key_location,omitempty"`
-	APIKeyName     *string         `json:"api_key_name,omitempty"`
-	IsActive       bool            `json:"is_active"`
-	APIKeys        []models.APIKey `json:"api_keys"`
-	Method         *string         `json:"method,omitempty"`
-	TargetURL      *string         `json:"target_url,omitempty"`
-	TargetBaseURL  *string         `json:"target_base_url,omitempty"`
-	APIFormat      *string         `json:"api_format,omitempty"`
-	OutputFormat   *string         `json:"output_format,omitempty"`
-	ExtraHeaders   *string         `json:"extra_headers,omitempty"`
+	ID             int32            `json:"id"`
+	Name           string           `json:"name"`
+	Slug           string           `json:"slug"`
+	ConfigType     string           `json:"config_type"`
+	APIKeyLocation *string          `json:"api_key_location,omitempty"`
+	APIKeyName     *string          `json:"api_key_name,omitempty"`
+	IsActive       bool             `json:"is_active"`
+	APIKeys        []APIKeyResponse `json:"api_keys"`
+	Method         *string          `json:"method,omitempty"`
+	TargetURL      *string          `json:"target_url,omitempty"`
+	TargetBaseURL  *string          `json:"target_base_url,omitempty"`
+	APIFormat      *string          `json:"api_format,omitempty"`
+	OutputFormat   *string          `json:"output_format,omitempty"`
+	ExtraHeaders   *string          `json:"extra_headers,omitempty"`
 }
 
 // ToProxyConfigResponse 将模型转换为响应DTO
 func ToProxyConfigResponse(proxyConfig *models.ProxyConfig) ProxyConfigResponse {
+	apiKeys := make([]APIKeyResponse, 0, len(proxyConfig.APIKeys))
+	for _, key := range proxyConfig.APIKeys {
+		apiKeys = append(apiKeys, ToAPIKeyResponse(key))
+	}
 	resp := ProxyConfigResponse{
 		ID:            proxyConfig.ID,
 		Name:          proxyConfig.Name,
 		Slug:          proxyConfig.Slug,
 		ConfigType:    proxyConfig.ConfigType,
 		IsActive:      proxyConfig.IsActive,
-		APIKeys:       proxyConfig.APIKeys,
+		APIKeys:       apiKeys,
 		Method:        proxyConfig.Method,
 		TargetURL:     proxyConfig.TargetURL,
 		TargetBaseURL: proxyConfig.TargetBaseURL,

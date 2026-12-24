@@ -12,6 +12,15 @@ No KV is used anywhere. Configs/keys live in **D1**; rotation state (counter,
 cooldowns, telemetry) lives in the SQLite-backed Durable Object. Both are on the
 Workers Free plan.
 
+## Admin API additions
+
+The admin UI uses these Worker endpoints in addition to the CRUD routes:
+
+- `GET /admin/proxy-configs` and `GET /admin/proxy-configs/:id/keys` return server-masked keys (`key_value` and `key_masked`).
+- `POST /admin/proxy-configs/:id/keys/export` `{password}` verifies the admin password, returns the active keys in plaintext with `Cache-Control: no-store`, and records an audit event.
+- `POST /admin/status/cooldowns/clear` `{config_id?}` clears active Durable Object cooldowns for one service (when `config_id` is set) or all services, returning `{success, scope, config_id, cleared}`.
+- `GET /admin/status/stream` serves SSE replay plus live events/logs by polling the per-config Durable Objects.
+
 ## ElevenLabs provider preset
 
 Create a `GENERIC` config with `api_format = "elevenlabs"`, `target_url = "https://api.elevenlabs.io"`, `api_key_location = "header"`, `api_key_name = "xi-api-key"`, and one service-account key per account/workspace. The Worker forwards any method/path (`/proxy/<slug>/v1/...`), injects the raw `xi-api-key`, and rotates on 401/403/429/402. A 402 `insufficient_credits` parks the account for `CREDITS_EXHAUSTED_COOLDOWN_SECONDS` (default 24h).

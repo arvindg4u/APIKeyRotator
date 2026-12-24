@@ -123,6 +123,7 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 
 			// API密钥管理
 			adminProtected.GET("/proxy-configs/:id/keys", managementHandler.GetKeysForConfig)
+			adminProtected.POST("/proxy-configs/:id/keys/export", managementHandler.ExportAPIKeys)
 			adminProtected.POST("/proxy-configs/:id/keys", managementHandler.CreateAPIKeyForConfig)
 			adminProtected.POST("/proxy-configs/:id/keys/batch", managementHandler.BatchCreateAPIKeys)
 			adminProtected.DELETE("/proxy-configs/:id/keys", managementHandler.ClearAllAPIKeys)
@@ -131,6 +132,7 @@ func Setup(cfg *config.Config, dbRepo database.Repository, cacheInterface cache.
 
 			// 状态页: 运行时概览 / 流量统计 / 日志流 (SSE)
 			adminProtected.GET("/status/overview", statusHandler.Overview)
+			adminProtected.POST("/status/cooldowns/clear", statusHandler.ClearCooldowns)
 			adminProtected.GET("/status/traffic", statusHandler.Traffic)
 			adminProtected.GET("/status/events", statusHandler.Events)
 			adminProtected.GET("/status/logs", statusHandler.Logs)

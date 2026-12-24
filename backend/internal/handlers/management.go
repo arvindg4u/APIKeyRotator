@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -13,6 +14,8 @@ import (
 	"api-key-rotator/backend/internal/logger"
 	"api-key-rotator/backend/internal/models"
 	"api-key-rotator/backend/internal/services"
+	"api-key-rotator/backend/internal/telemetry"
+	"api-key-rotator/backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -266,14 +269,60 @@ func (h *ManagementHandler) GetKeysForConfig(c *gin.Context) {
 
 	// 获取配置关联的API密钥
 	var apiKeys []*models.APIKey
-	err = h.dbRepo.GetDB().Where("proxy_config_id = ?", id).Find(&apiKeys).Error
+	err = h.dbRepo.GetDB().Where("proxy_config_id = ?", id).Order("id").Find(&apiKeys).Error
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	// 返回API密钥列表
-	c.JSON(http.StatusOK, apiKeys)
+	// 返回脱敏后的API密钥列表
+	out := make([]dto.APIKeyResponse, 0, len(apiKeys))
+	for _, key := range apiKeys {
+		out = append(out, dto.ToAPIKeyResponse(*key))
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// ExportAPIKeys 在校验管理员密码后导出指定配置的全部启用密钥。
+func (h *ManagementHandler) ExportAPIKeys(c *gin.Context) {
+	id, err := h.parseID(c)
+	if err != nil {
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		return
+	}
+	if !auth.ConstantTimeEquals(req.Password, h.cfg.AdminPassword) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Re-authentication failed", "success": false})
+		return
+	}
+	var config models.ProxyConfig
+	if err := h.dbRepo.GetDB().First(&config, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Config not found"})
+		return
+	}
+	var keys []models.APIKey
+	if err := h.dbRepo.GetDB().Where("proxy_config_id = ? AND is_active = ?", id, true).Order("id").Find(&keys).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load API keys"})
+		return
+	}
+	values := make([]string, 0, len(keys))
+	for _, key := range keys {
+		values = append(values, key.KeyValue)
+	}
+	telemetry.Default().RecordEvent(telemetry.Event{
+		Level:   "warning",
+		Kind:    "audit",
+		Slug:    config.Slug,
+		Message: fmt.Sprintf("Admin (%s) exported %d active key(s) for config '%s' (#%d) from %s", h.cfg.AdminUsername, len(values), config.Slug, id, c.ClientIP()),
+	})
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	c.JSON(http.StatusOK, gin.H{"count": len(values), "keys": values})
 }
 
 // CreateAPIKeyForConfig 为配置创建API密钥
@@ -311,7 +360,7 @@ func (h *ManagementHandler) CreateAPIKeyForConfig(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, apiKey)
+	c.JSON(http.StatusCreated, dto.ToAPIKeyResponse(*apiKey))
 }
 
 // UpdateAPIKeyStatus 更新API密钥状态
@@ -422,7 +471,7 @@ func (h *ManagementHandler) BatchCreateAPIKeys(c *gin.Context) {
 		if err := h.dbRepo.GetDB().Create(apiKey).Error; err != nil {
 			logger.Errorf("Failed to create API key '%s': %v", maskKey(key), err)
 			response.FailedCount++
-			response.FailedKeys = append(response.FailedKeys, key)
+			response.FailedKeys = append(response.FailedKeys, utils.MaskAPIKeyDefault(key))
 		} else {
 			response.SuccessCount++
 		}

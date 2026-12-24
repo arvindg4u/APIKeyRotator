@@ -134,6 +134,58 @@ func (h *StatusHandler) Overview(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// ClearCooldowns clears cooling state for one service or all services.
+func (h *StatusHandler) ClearCooldowns(c *gin.Context) {
+	var req struct {
+		ConfigID *int32 `json:"config_id"`
+	}
+	if err := json.NewDecoder(c.Request.Body).Decode(&req); err != nil && err != io.EOF {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+	if req.ConfigID != nil && *req.ConfigID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid config_id"})
+		return
+	}
+
+	configs := []models.ProxyConfig{}
+	if req.ConfigID != nil {
+		var config models.ProxyConfig
+		if err := h.db.Preload("APIKeys").First(&config, *req.ConfigID).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Config not found"})
+			return
+		}
+		configs = append(configs, config)
+	} else if err := h.db.Preload("APIKeys").Find(&configs).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load configs"})
+		return
+	}
+
+	rotator := services.NewKeyRotator(h.cfg, h.cache, "status clear")
+	cleared := 0
+	for _, cfgRow := range configs {
+		for _, key := range cfgRow.APIKeys {
+			if rotator.RemainingCooldown(cfgRow.ID, key.KeyValue) > 0 {
+				rotator.ClearCooldown(cfgRow.ID, key.KeyValue)
+				cleared++
+			}
+		}
+	}
+
+	scope := "all"
+	var configID interface{}
+	if req.ConfigID != nil {
+		scope = "config"
+		configID = *req.ConfigID
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":   true,
+		"scope":     scope,
+		"config_id": configID,
+		"cleared":   cleared,
+	})
+}
+
 type slugTraffic struct {
 	Slug         string `json:"slug"`
 	Requests     int64  `json:"requests"`

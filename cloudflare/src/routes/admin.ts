@@ -1,9 +1,10 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
-import type { Env, ProxyConfig, ProxyConfigInput, RotatorSnapshot, StoredEvent, StoredLog } from '../lib/types'
+import type { APIKey, Env, ProxyConfig, ProxyConfigInput, RotatorSnapshot, StoredEvent, StoredLog } from '../lib/types'
 import * as db from '../lib/db'
 import { signToken, verifyToken, constantTimeEquals } from '../lib/jwt'
 import { defaultUserAgent, proxyKeys, rotator } from '../lib/env'
 import { apiFormatOf, injectKey } from '../lib/keys'
+import { maskKey } from '../lib/mask'
 import { upstreamFetch } from '../lib/relay'
 import {
   credentialSummary,
@@ -37,6 +38,80 @@ function parseConfigCreatedAt(value?: string | null): number {
 function resolvedStartedAt(cfg: ProxyConfig, snap: RotatorSnapshot): number {
   if (snap.startedAt > 0) return snap.startedAt
   return parseConfigCreatedAt(cfg.created_at)
+}
+
+function parsePositiveInt(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value)
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+  }
+  return null
+}
+
+function validateConfigInput(body: ProxyConfigInput | null): string | null {
+  if (!body || typeof body !== 'object') return 'Invalid request body'
+  if (!body.name || !body.slug || !body.config_type) return 'name, slug and config_type are required'
+  if (
+    typeof body.name !== 'string' ||
+    body.name.trim().length === 0 ||
+    body.name.trim().length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(body.name)
+  ) {
+    return 'Invalid service name'
+  }
+  if (
+    typeof body.slug !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(body.slug) ||
+    body.slug.includes('..')
+  ) {
+    return 'Invalid service slug'
+  }
+  if (typeof body.config_type !== 'string' || !/^(GENERIC|LLM|SEARCH)$/i.test(body.config_type)) {
+    return 'Invalid service type'
+  }
+  return null
+}
+
+function maskKeyRecord(key: APIKey): APIKey {
+  const masked = maskKey(key.key_value)
+  return { ...key, key_value: masked, key_masked: masked }
+}
+
+function maskKeys(keys: APIKey[]): APIKey[] {
+  return keys.map(maskKeyRecord)
+}
+
+function maskConfig(config: ProxyConfig): ProxyConfig {
+  return { ...config, api_keys: maskKeys(config.api_keys ?? []) }
+}
+
+function clientEvent(cfgId: number, event: StoredEvent): Record<string, unknown> {
+  return {
+    id: cfgId * 1_000_000 + event.id,
+    time: new Date(event.time).toISOString(),
+    level: event.level,
+    kind: event.kind,
+    slug: event.slug,
+    method: event.method,
+    path: event.path,
+    status: event.status,
+    latency_ms: event.latencyMs,
+    key_masked: event.keyMasked,
+    class: event.class,
+    message: event.message,
+  }
+}
+
+function clientLog(cfgId: number, log: StoredLog): Record<string, unknown> {
+  return {
+    id: cfgId * 1_000_000 + log.id,
+    time: new Date(log.time).toISOString(),
+    level: log.level,
+    message: log.message,
+  }
 }
 
 const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
@@ -84,33 +159,45 @@ const protectedApp = new Hono<{ Bindings: Env }>()
 protectedApp.use('*', requireAdmin)
 
 protectedApp.get('/proxy-configs', async (c) => {
-  return c.json(await db.listConfigs(c.env.DB))
+  const configs = await db.listConfigs(c.env.DB)
+  return c.json(configs.map(maskConfig))
 })
 
 protectedApp.post('/proxy-configs', async (c) => {
   const body = (await c.req.json().catch(() => null)) as ProxyConfigInput | null
-  if (!body?.name || !body?.slug || !body?.config_type) {
-    return c.json({ error: 'name, slug and config_type are required' }, 400)
+  const validationError = validateConfigInput(body)
+  if (validationError) return c.json({ error: validationError }, 400)
+  try {
+    const config = await db.createConfig(c.env.DB, body as ProxyConfigInput)
+    return c.json(maskConfig(config), 201)
+  } catch (error) {
+    console.error('create config failed', error)
+    return c.json({ error: 'Internal server error' }, 500)
   }
-  const config = await db.createConfig(c.env.DB, body)
-  return c.json(config, 201)
 })
 
 protectedApp.get('/proxy-configs/:id', async (c) => {
-  const config = await db.getConfigById(c.env.DB, Number(c.req.param('id')))
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid ID' }, 400)
+  const config = await db.getConfigById(c.env.DB, id)
   if (!config) return c.json({ error: 'Config not found' }, 404)
-  return c.json(config)
+  return c.json(maskConfig(config))
 })
 
 protectedApp.put('/proxy-configs/:id', async (c) => {
-  const id = Number(c.req.param('id'))
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid ID' }, 400)
   const body = (await c.req.json().catch(() => null)) as ProxyConfigInput | null
-  if (!body?.name || !body?.slug || !body?.config_type) {
-    return c.json({ error: 'name, slug and config_type are required' }, 400)
+  const validationError = validateConfigInput(body)
+  if (validationError) return c.json({ error: validationError }, 400)
+  try {
+    const config = await db.updateConfig(c.env.DB, id, body as ProxyConfigInput)
+    if (!config) return c.json({ error: 'Config not found' }, 404)
+    return c.json(maskConfig(config))
+  } catch (error) {
+    console.error('update config failed', error)
+    return c.json({ error: 'Internal server error' }, 500)
   }
-  const config = await db.updateConfig(c.env.DB, id, body)
-  if (!config) return c.json({ error: 'Config not found' }, 404)
-  return c.json(config)
 })
 
 protectedApp.put('/proxy-configs/:id/status', async (c) => {
@@ -125,39 +212,89 @@ protectedApp.delete('/proxy-configs/:id', async (c) => {
 })
 
 protectedApp.get('/proxy-configs/:id/keys', async (c) => {
-  return c.json(await db.listKeys(c.env.DB, Number(c.req.param('id'))))
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid ID' }, 400)
+  if (!(await db.getConfigById(c.env.DB, id))) return c.json({ error: 'Config not found' }, 404)
+  return c.json(maskKeys(await db.listKeys(c.env.DB, id)))
+})
+
+protectedApp.post('/proxy-configs/:id/keys/export', async (c) => {
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid ID' }, 400)
+  const body = (await c.req.json().catch(() => null)) as { password?: unknown } | null
+  const adminPassword = c.env.ADMIN_PASSWORD || ''
+  if (!adminPassword || typeof body?.password !== 'string' || !constantTimeEquals(body.password, adminPassword)) {
+    return c.json({ error: 'Re-authentication failed', success: false }, 403)
+  }
+  const config = await db.getConfigById(c.env.DB, id)
+  if (!config) return c.json({ error: 'Config not found' }, 404)
+  const keys = (await db.listKeys(c.env.DB, id)).filter((key) => key.is_active)
+  const adminUsername = c.env.ADMIN_USERNAME || 'admin'
+  const ip = c.req.header('cf-connecting-ip') || 'unknown'
+  await rotator(c.env, config.slug).recordAudit(
+    config.slug,
+    `Admin (${adminUsername}) exported ${keys.length} active key(s) for config '${config.slug}' (#${id}) from ${ip}`,
+  )
+  return c.json(
+    { count: keys.length, keys: keys.map((key) => key.key_value) },
+    200,
+    { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
+  )
 })
 
 protectedApp.post('/proxy-configs/:id/keys', async (c) => {
-  const id = Number(c.req.param('id'))
-  const body = (await c.req.json().catch(() => null)) as { key_value?: string; is_active?: boolean } | null
-  if (!body?.key_value) return c.json({ error: 'key_value is required' }, 400)
-  return c.json(await db.createKey(c.env.DB, id, body.key_value, Boolean(body.is_active)), 201)
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid config ID' }, 400)
+  const body = (await c.req.json().catch(() => null)) as { key_value?: unknown; is_active?: unknown } | null
+  if (!body || typeof body.key_value !== 'string' || !body.key_value.trim()) {
+    return c.json({ error: 'key_value is required' }, 400)
+  }
+  if (!(await db.getConfigById(c.env.DB, id))) return c.json({ error: 'Config not found' }, 404)
+  const created = await db.createKey(c.env.DB, id, body.key_value.trim(), Boolean(body.is_active))
+  return c.json(maskKeyRecord(created), 201)
 })
 
 protectedApp.post('/proxy-configs/:id/keys/batch', async (c) => {
-  const id = Number(c.req.param('id'))
-  const body = (await c.req.json().catch(() => null)) as { keys?: string[]; is_active?: boolean } | null
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid ID' }, 400)
+  const body = (await c.req.json().catch(() => null)) as { keys?: unknown; is_active?: boolean } | null
   if (!Array.isArray(body?.keys) || body.keys.length === 0) {
     return c.json({ error: 'keys array is required' }, 400)
   }
-  return c.json(await db.batchCreateKeys(c.env.DB, id, body.keys, body.is_active !== false))
+  if (!(await db.getConfigById(c.env.DB, id))) return c.json({ error: 'Config not found' }, 404)
+  const keys = (body.keys as unknown[]).filter((key): key is string => typeof key === 'string')
+  const result = await db.batchCreateKeys(c.env.DB, id, keys, body.is_active !== false)
+  return c.json({ ...result, failed_keys: result.failed_keys.map((key) => maskKey(key)) })
 })
 
 protectedApp.delete('/proxy-configs/:id/keys', async (c) => {
-  const deleted = await db.clearKeys(c.env.DB, Number(c.req.param('id')))
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'Invalid ID' }, 400)
+  if (!(await db.getConfigById(c.env.DB, id))) return c.json({ error: 'Config not found' }, 404)
+  const deleted = await db.clearKeys(c.env.DB, id)
   return c.json({ deleted_count: deleted })
 })
 
 protectedApp.patch('/keys/:keyID', async (c) => {
-  const body = (await c.req.json().catch(() => null)) as { is_active?: boolean } | null
-  await db.updateKeyStatus(c.env.DB, Number(c.req.param('keyID')), Boolean(body?.is_active))
-  return c.json({ success: true })
+  const keyId = parsePositiveInt(c.req.param('keyID'))
+  if (keyId === null) return c.json({ error: 'Invalid key ID' }, 400)
+  const body = (await c.req.json().catch(() => null)) as { is_active?: unknown } | null
+  const key = await db.getKeyById(c.env.DB, keyId)
+  if (!key) return c.json({ error: 'API key not found' }, 404)
+  const active = Boolean(body?.is_active)
+  await db.updateKeyStatus(c.env.DB, keyId, active)
+  if (active) {
+    const config = await db.getConfigById(c.env.DB, key.proxy_config_id)
+    if (config) await rotator(c.env, config.slug).clearKeyCooldown(keyId)
+  }
+  return c.json({ message: 'API key status updated successfully', success: true })
 })
 
 protectedApp.delete('/keys/:keyID', async (c) => {
-  await db.deleteKey(c.env.DB, Number(c.req.param('keyID')))
-  return c.json({ success: true })
+  const keyId = parsePositiveInt(c.req.param('keyID'))
+  if (keyId === null) return c.json({ error: 'Invalid key ID' }, 400)
+  await db.deleteKey(c.env.DB, keyId)
+  return c.json({ message: 'API key deleted successfully', success: true })
 })
 
 // Upstream model list, using the config's key pool (rotates past rejected keys).
@@ -304,10 +441,16 @@ protectedApp.get('/oauth/elevenlabs/credentials', async (c) => {
 })
 
 protectedApp.delete('/oauth/credentials/:id', async (c) => {
-  const id = Number.parseInt(c.req.param('id'), 10)
-  if (!Number.isFinite(id)) return c.json({ error: 'invalid credential id' }, 400)
+  const id = parsePositiveInt(c.req.param('id'))
+  if (id === null) return c.json({ error: 'invalid credential id' }, 400)
+  const rawConfigId = c.req.query('config_id')
+  const configId = rawConfigId ? parsePositiveInt(rawConfigId) : null
+  if (rawConfigId && configId === null) return c.json({ error: 'invalid config_id' }, 400)
   const credential = await getOAuthCredential(c.env, id)
   if (!credential) return c.json({ error: 'credential not found' }, 404)
+  if (configId !== null && credential.proxy_config_id !== configId) {
+    return c.json({ error: 'credential not found' }, 404)
+  }
   await deleteOAuthCredential(c.env, id, credential.proxy_config_id)
   return c.json({ success: true })
 })
@@ -382,6 +525,35 @@ protectedApp.get('/status/overview', async (c) => {
   })
 })
 
+protectedApp.post('/status/cooldowns/clear', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { config_id?: unknown } | null
+  let configId: number | null = null
+  if (body?.config_id !== undefined && body?.config_id !== null && body?.config_id !== '') {
+    const parsed = parsePositiveInt(body.config_id)
+    if (parsed === null) return c.json({ error: 'Invalid config_id' }, 400)
+    configId = parsed
+    if (!(await db.getConfigById(c.env.DB, configId))) {
+      return c.json({ error: 'Config not found' }, 404)
+    }
+  }
+  let cleared = 0
+  if (configId === null) {
+    const configs = await db.listConfigs(c.env.DB)
+    for (const cfg of configs) {
+      cleared += await rotator(c.env, cfg.slug).clearCooldowns()
+    }
+  } else {
+    const cfg = await db.getConfigById(c.env.DB, configId)
+    if (cfg) cleared = await rotator(c.env, cfg.slug).clearCooldowns()
+  }
+  return c.json({
+    success: true,
+    scope: configId === null ? 'all' : 'config',
+    config_id: configId,
+    cleared,
+  })
+})
+
 protectedApp.get('/status/traffic', async (c) => {
   const configs = await db.listConfigs(c.env.DB)
   const statusCounts: Record<string, number> = {}
@@ -443,33 +615,35 @@ protectedApp.get('/status/traffic', async (c) => {
   })
 })
 
-function eventWithId(cfgId: number, event: StoredEvent): StoredEvent {
-  return { ...event, id: cfgId * 1_000_000 + event.id }
-}
+const MAX_STATUS_STREAMS = 4
+const STATUS_STREAM_MAX_DURATION_MS = 10 * 60 * 1000
+let activeStatusStreams = 0
 
-function logWithId(cfgId: number, log: StoredLog): StoredLog {
-  return { ...log, id: cfgId * 1_000_000 + log.id }
-}
-
-async function collectEvents(env: Env, limit: number): Promise<StoredEvent[]> {
+async function collectEvents(
+  env: Env,
+  limit: number,
+): Promise<Array<{ cfgId: number; event: StoredEvent }>> {
   const configs = await db.listConfigs(env.DB)
-  const all: StoredEvent[] = []
+  const all: Array<{ cfgId: number; event: StoredEvent }> = []
   for (const cfg of configs) {
     const events = await rotator(env, cfg.slug).eventsSince(0, limit)
-    for (const e of events) all.push(eventWithId(cfg.id, e))
+    for (const event of events) all.push({ cfgId: cfg.id, event })
   }
-  all.sort((a, b) => a.time - b.time)
+  all.sort((a, b) => a.event.time - b.event.time)
   return all.slice(-limit)
 }
 
-async function collectLogs(env: Env, limit: number): Promise<StoredLog[]> {
+async function collectLogs(
+  env: Env,
+  limit: number,
+): Promise<Array<{ cfgId: number; log: StoredLog }>> {
   const configs = await db.listConfigs(env.DB)
-  const all: StoredLog[] = []
+  const all: Array<{ cfgId: number; log: StoredLog }> = []
   for (const cfg of configs) {
     const logs = await rotator(env, cfg.slug).logsSince(0, limit)
-    for (const l of logs) all.push(logWithId(cfg.id, l))
+    for (const log of logs) all.push({ cfgId: cfg.id, log })
   }
-  all.sort((a, b) => a.time - b.time)
+  all.sort((a, b) => a.log.time - b.log.time)
   return all.slice(-limit)
 }
 
@@ -480,78 +654,133 @@ function requestLimit(c: Context<{ Bindings: Env }>): number {
 }
 
 protectedApp.get('/status/events', async (c) => {
-  return c.json({ events: await collectEvents(c.env, requestLimit(c)) })
+  const items = await collectEvents(c.env, requestLimit(c))
+  return c.json({ events: items.map(({ cfgId, event }) => clientEvent(cfgId, event)) })
 })
 
 protectedApp.get('/status/logs', async (c) => {
-  return c.json({ logs: await collectLogs(c.env, requestLimit(c)) })
+  const items = await collectLogs(c.env, requestLimit(c))
+  return c.json({ logs: items.map(({ cfgId, log }) => clientLog(cfgId, log)) })
 })
 
 // SSE: poll each config's Durable Object and forward new events/logs.
 protectedApp.get('/status/stream', async (c) => {
+  if (activeStatusStreams >= MAX_STATUS_STREAMS) {
+    return c.json({ error: 'Too many concurrent status streams' }, 429, { 'Retry-After': '30' })
+  }
+  activeStatusStreams += 1
   const env = c.env
   const configs = await db.listConfigs(env.DB)
   const encoder = new TextEncoder()
+  let release = () => {
+    activeStatusStreams = Math.max(0, activeStatusStreams - 1)
+  }
+  let cleanup = () => release()
 
   const body = new ReadableStream({
     start(controller) {
       let closed = false
-      let lastEventTime = Date.now()
-      let lastLogTime = Date.now()
+      let stopped = false
+      let tickTimer: ReturnType<typeof setInterval> | undefined
+      let heartbeatTimer: ReturnType<typeof setInterval> | undefined
+      let lifetimeTimer: ReturnType<typeof setTimeout> | undefined
+      const cursors = new Map<number, { event: number; log: number }>()
 
-      const send = (name: string, data: unknown) => {
+      const sendRaw = (chunk: string) => {
         if (closed) return
         try {
-          controller.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`))
+          controller.enqueue(encoder.encode(chunk))
         } catch {
-          closed = true
+          stop()
         }
       }
-
-      const tick = async () => {
-        if (closed) return
-        for (const cfg of configs) {
-          const rpc = rotator(env, cfg.slug)
-          try {
-            const events = await rpc.eventsSince(0, 50)
-            for (const e of events) {
-              if (e.time > lastEventTime) send('event', eventWithId(cfg.id, e))
-            }
-            const logs = await rpc.logsSince(0, 50)
-            for (const l of logs) {
-              if (l.time > lastLogTime) send('log', logWithId(cfg.id, l))
-            }
-          } catch {
-            /* ignore a transient DO error */
-          }
-        }
-        lastEventTime = Date.now()
-        lastLogTime = Date.now()
+      const sendFrame = (name: string, id: number | undefined, data: unknown) => {
+        let frame = ''
+        if (id) frame += `id: ${id}\n`
+        frame += `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+        sendRaw(frame)
       }
-
-      const heartbeat = setInterval(() => {
-        if (closed) return
-        try {
-          controller.enqueue(encoder.encode(': heartbeat\n\n'))
-        } catch {
-          closed = true
-        }
-        void tick()
-      }, 3000)
-
       const stop = () => {
-        if (closed) return
+        if (stopped) return
+        stopped = true
         closed = true
-        clearInterval(heartbeat)
+        if (tickTimer) clearInterval(tickTimer)
+        if (heartbeatTimer) clearInterval(heartbeatTimer)
+        if (lifetimeTimer) clearTimeout(lifetimeTimer)
         try {
           controller.close()
         } catch {
           /* already closed */
         }
+        release()
+      }
+      cleanup = stop
+      lifetimeTimer = setTimeout(stop, STATUS_STREAM_MAX_DURATION_MS)
+
+      const tick = async () => {
+        if (closed) return
+        for (const cfg of configs) {
+          if (closed) return
+          const cursor = cursors.get(cfg.id) ?? { event: 0, log: 0 }
+          try {
+            const batch = await rotator(env, cfg.slug).pollSince(cursor.event, cursor.log, 50)
+            for (const event of batch.events) {
+              if (event.id <= cursor.event) continue
+              cursor.event = Math.max(cursor.event, event.id)
+              sendFrame('event', cfg.id * 1_000_000 + event.id, clientEvent(cfg.id, event))
+            }
+            for (const log of batch.logs) {
+              if (log.id <= cursor.log) continue
+              cursor.log = Math.max(cursor.log, log.id)
+              sendFrame('log', cfg.id * 1_000_000 + log.id, clientLog(cfg.id, log))
+            }
+            cursors.set(cfg.id, cursor)
+          } catch {
+            /* ignore a transient DO error */
+          }
+        }
       }
 
+      void (async () => {
+        try {
+          const replayEvents: Array<{ cfgId: number; event: StoredEvent }> = []
+          const replayLogs: Array<{ cfgId: number; log: StoredLog }> = []
+          for (const cfg of configs) {
+            const batch = await rotator(env, cfg.slug).pollSince(0, 0, 100)
+            let maxEvent = 0
+            let maxLog = 0
+            for (const event of batch.events) {
+              maxEvent = Math.max(maxEvent, event.id)
+              replayEvents.push({ cfgId: cfg.id, event })
+            }
+            for (const log of batch.logs) {
+              maxLog = Math.max(maxLog, log.id)
+              replayLogs.push({ cfgId: cfg.id, log })
+            }
+            cursors.set(cfg.id, { event: maxEvent, log: maxLog })
+          }
+          replayEvents.sort((a, b) => a.event.time - b.event.time)
+          replayLogs.sort((a, b) => a.log.time - b.log.time)
+          for (const item of replayEvents.slice(-100)) {
+            sendFrame('event', item.cfgId * 1_000_000 + item.event.id, clientEvent(item.cfgId, item.event))
+          }
+          for (const item of replayLogs.slice(-100)) {
+            sendFrame('log', item.cfgId * 1_000_000 + item.log.id, clientLog(item.cfgId, item.log))
+          }
+          if (closed) return
+          tickTimer = setInterval(() => {
+            void tick()
+          }, 1500)
+          heartbeatTimer = setInterval(() => sendRaw(': heartbeat\n\n'), 15000)
+        } catch {
+          stop()
+        }
+      })()
+
       c.req.raw.signal.addEventListener('abort', stop)
-      send('ready', { ts: Date.now() })
+    },
+    cancel() {
+      cleanup()
     },
   })
 

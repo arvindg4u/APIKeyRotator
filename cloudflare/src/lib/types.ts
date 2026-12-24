@@ -33,6 +33,7 @@ export interface APIKey {
   id: number
   proxy_config_id: number
   key_value: string
+  key_masked?: string
   is_active: boolean
 }
 
@@ -105,13 +106,22 @@ export interface StoredLog {
   message: string
 }
 
+export interface RotatorPoll {
+  events: StoredEvent[]
+  logs: StoredLog[]
+}
+
 // RPC surface of the Rotator Durable Object.
 export interface RotatorRpc {
   next(activeIds: number[], triedIds: number[]): Promise<{ id: number; waitMs: number } | null>
   markCooldown(id: number, className: string, waitMs: number): Promise<void>
+  clearCooldowns(): Promise<number>
+  clearKeyCooldown(id: number): Promise<void>
   recordRequest(slug: string, status: number, latencyMs: number): Promise<void>
   recordCooldown(slug: string, keyMasked: string, className: string, waitMs: number): Promise<void>
+  recordAudit(slug: string, message: string): Promise<void>
   snapshot(): Promise<RotatorSnapshot>
   eventsSince(sinceId: number, limit: number): Promise<StoredEvent[]>
   logsSince(sinceId: number, limit: number): Promise<StoredLog[]>
+  pollSince(eventSinceId: number, logSinceId: number, limit: number): Promise<RotatorPoll>
 }

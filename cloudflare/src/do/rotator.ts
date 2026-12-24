@@ -99,6 +99,25 @@ export class Rotator extends DurableObject {
     await this.putState(state)
   }
 
+  async clearCooldowns(): Promise<number> {
+    const state = await this.state()
+    const now = Date.now()
+    let cleared = 0
+    for (const cd of Object.values(state.cooldowns)) {
+      if (cd.until > now) cleared += 1
+    }
+    state.cooldowns = {}
+    await this.putState(state)
+    return cleared
+  }
+
+  async clearKeyCooldown(id: number): Promise<void> {
+    const state = await this.state()
+    if (!(String(id) in state.cooldowns)) return
+    delete state.cooldowns[String(id)]
+    await this.putState(state)
+  }
+
   async recordRequest(slug: string, status: number, latencyMs: number): Promise<void> {
     const state = await this.state()
     state.stats.total += 1
@@ -130,6 +149,15 @@ export class Rotator extends DurableObject {
     })
   }
 
+  async recordAudit(slug: string, message: string): Promise<void> {
+    await this.appendEvent({
+      level: 'warning',
+      kind: 'audit',
+      slug,
+      message,
+    })
+  }
+
   async snapshot(): Promise<RotatorSnapshot> {
     const state = await this.state()
     const now = Date.now()
@@ -154,6 +182,19 @@ export class Rotator extends DurableObject {
   async logsSince(sinceId: number, limit: number): Promise<StoredLog[]> {
     const logs = (await this.ctx.storage.get<StoredLog[]>(KEY_LOGS)) ?? []
     return logs.filter((l) => l.id > sinceId).slice(-limit)
+  }
+
+  async pollSince(
+    eventSinceId: number,
+    logSinceId: number,
+    limit: number,
+  ): Promise<{ events: StoredEvent[]; logs: StoredLog[] }> {
+    const events = (await this.ctx.storage.get<StoredEvent[]>(KEY_EVENTS)) ?? []
+    const logs = (await this.ctx.storage.get<StoredLog[]>(KEY_LOGS)) ?? []
+    return {
+      events: events.filter((e) => e.id > eventSinceId).slice(-limit),
+      logs: logs.filter((l) => l.id > logSinceId).slice(-limit),
+    }
   }
 
   private async state(): Promise<State> {

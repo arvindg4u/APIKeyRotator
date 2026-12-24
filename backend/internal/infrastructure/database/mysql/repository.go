@@ -69,7 +69,7 @@ func (r *Repository) DeleteProxyConfig(id uint) error {
 // ListProxyConfigs 列出所有代理配置
 func (r *Repository) ListProxyConfigs() ([]*models.ProxyConfig, error) {
 	var configs []*models.ProxyConfig
-	err := r.db.Find(&configs).Error
+	err := r.db.Preload("APIKeys").Order("id").Find(&configs).Error
 	return configs, err
 }
 

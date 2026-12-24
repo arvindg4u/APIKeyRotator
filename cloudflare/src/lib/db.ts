@@ -153,6 +153,11 @@ export async function listActiveKeys(db: D1Database, configId: number): Promise<
   return (res.results ?? []).map(rowToKey)
 }
 
+export async function getKeyById(db: D1Database, keyId: number): Promise<APIKey | null> {
+  const row = await db.prepare('SELECT * FROM api_keys WHERE id = ?').bind(keyId).first()
+  return row ? rowToKey(row as Record<string, unknown>) : null
+}
+
 export async function createKey(db: D1Database, configId: number, keyValue: string, isActive: boolean): Promise<APIKey> {
   const res = await db
     .prepare('INSERT INTO api_keys (proxy_config_id, key_value, is_active) VALUES (?, ?, ?)')

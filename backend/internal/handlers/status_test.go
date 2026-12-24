@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,45 @@ func TestStatusOverviewCountsAndCooling(t *testing.T) {
 	}
 	if resp.CacheType != "memory" || resp.DBType != "sqlite" {
 		t.Fatalf("runtime fields = %s/%s", resp.CacheType, resp.DBType)
+	}
+}
+
+func TestStatusClearCooldowns(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, cacheClient, configID := newStatusTestHandler(t)
+	rotator := services.NewKeyRotator(newStatusTestConfig(), cacheClient, "status-clear-test")
+	rotator.MarkRateLimited(configID, "k-1", time.Hour)
+	rotator.MarkRateLimited(configID, "k-2", time.Hour)
+
+	router := gin.New()
+	router.POST("/status/cooldowns/clear", handler.ClearCooldowns)
+
+	recorder := httptest.NewRecorder()
+	body := strings.NewReader(`{"config_id":` + strconv.Itoa(int(configID)) + `}`)
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/status/cooldowns/clear", body))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	var resp struct {
+		Cleared  int    `json:"cleared"`
+		Scope    string `json:"scope"`
+		ConfigID *int32 `json:"config_id"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Cleared != 2 || resp.Scope != "config" || resp.ConfigID == nil || *resp.ConfigID != configID {
+		t.Fatalf("unexpected clear response: %+v", resp)
+	}
+	if remaining := rotator.RemainingCooldown(configID, "k-1"); remaining != 0 {
+		t.Fatalf("k-1 cooldown = %s, want 0", remaining)
+	}
+
+	// Clearing all providers with an empty body is also supported.
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/status/cooldowns/clear", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("all-clear status = %d, want 200: %s", recorder.Code, recorder.Body.String())
 	}
 }
 

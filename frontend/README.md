@@ -10,25 +10,28 @@ This is the frontend admin panel developed for the **API Key Rotator** project. 
 
 *   **Framework**: [Vue 3](https://vuejs.org/) (using Composition API and `<script setup>`)
 *   **Build Tool**: [Vite](https://vitejs.dev/)
-*   **UI Component Library**: [Element Plus](https://element-plus.org/)
+*   **Icons**: [Lucide Vue](https://lucide.dev/guide/packages/lucide-vue-next) (`@lucide/vue`)
 *   **Routing**: [Vue Router 4](https://router.vuejs.org/)
-*   **HTTP Requests**: [Axios](https://axios-http.com/)
-*   **Internationalization (i18n)**: [Vue I18n](https://vue-i18n.intlify.dev/)
+*   **HTTP Requests**: Native `fetch` with a small shared API wrapper
+*   **Internationalization (i18n)**: Lightweight reactive loader (`en` / `zh-CN`) with no runtime framework
 
 ## Feature List
 
 *   **User Authentication**: Login and logout functionality based on the `.env` configuration.
-*   **Dashboard**: A unified dashboard that clearly displays all configured proxy services (Generic API and LLM API) in a table format.
+*   **Modern Responsive UI**: Dark/light theme toggle with persisted preference, redesigned sidebar and top bar, skeleton loading, adaptive tables/cards for desktop, tablet, and mobile.
+*   **Dashboard**: Summary statistics, live search, type filters, copy URL, edit, delete, models and OAuth account actions for all configured proxy services.
 *   **Service Configuration CRUD**:
-    *   **Create**: Create new Generic API or LLM API services through a dynamic form.
+    *   **Create**: Create new Generic API, LLM API, or Search API services through a dynamic form.
     *   **Read**: Fetch and display the list of services from the backend in real-time.
     *   **Update**: Edit existing service configurations.
     *   **Status Toggle**: Quickly enable or disable a service with a security confirmation prompt.
 *   **Key Management (CRUD)**:
-    *   **View** the list of configured keys for a specific service (with sensitive information redacted).
-    *   **Add** a new API Key.
+    *   **View** server-masked keys for a specific service.
+    *   **Add** a new API Key, or batch-import keys.
     *   **Update** the enabled/disabled status of a key.
     *   **Delete** a specific API Key with a security confirmation prompt.
+    *   **Export** active keys after confirming the admin password.
+*   **Status Monitoring**: Overview, traffic chart and live SSE logs with per-service and global buttons to clear cooling keys.
 *   **One-Click Copy**: Quickly copy the invocation address of each proxy service to the clipboard.
 *   **Multi-language Support**: Supports seamless switching between Chinese and English.
 
@@ -39,14 +42,17 @@ The frontend code is located in the `frontend/` directory. Its core source code 
 ```
 frontend/
 └── src/
-    ├── api/          # Stores all Axios API request functions for backend interaction.
-    ├── components/   # Reusable UI components (e.g., KeyManager.vue, LangSwitcher.vue).
-    ├── locales/      # Stores language files for internationalization (e.g., en.json, zh-CN.json).
+    ├── api/          # Shared fetch API client and SSE stream client.
+    ├── components/   # Reusable UI components (AppModal, AppFeedback, KeyManager, ModelList, OAuthAccounts, LangSwitcher).
+    ├── locales/      # Language files for internationalization (en.json, zh-CN.json).
     ├── router/       # Vue Router configuration, including the routing table and navigation guards.
-    ├── views/        # Page-level components (e.g., Login.vue, Dashboard.vue, Layout.vue).
+    ├── ui/           # Toast, confirm/prompt dialogs and scroll locking helpers.
+    ├── views/        # Page-level components (Login.vue, Dashboard.vue, Layout.vue, Status.vue).
     ├── App.vue       # The root component of the Vue application.
-    ├── i18n.js       # Configuration file for vue-i18n.
-    └── main.js       # The application's entry point for initializing Vue, Element Plus, i18n, and the router.
+    ├── style.css     # Design tokens, dark/light themes and shared component styles.
+    ├── theme.js      # Dark/light theme persistence and instant switching.
+    ├── i18n.js       # Lightweight reactive i18n loader.
+    └── main.js       # The application's entry point for initializing Vue, theme, i18n, and the router.
 ```
 
 ## Development and Deployment

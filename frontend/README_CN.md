@@ -10,25 +10,28 @@
 
 *   **框架**: [Vue 3](https://vuejs.org/) (使用 Composition API 和 `<script setup>`)
 *   **构建工具**: [Vite](https://vitejs.dev/)
-*   **UI组件库**: [Element Plus](https://element-plus.org/)
+*   **图标**: [Lucide Vue](https://lucide.dev/guide/packages/lucide-vue-next) (`@lucide/vue`)
 *   **路由**: [Vue Router 4](https://router.vuejs.org/)
-*   **HTTP请求**: [Axios](https://axios-http.com/)
-*   **国际化 (i18n)**: [Vue I18n](https://vue-i18n.intlify.dev/)
+*   **HTTP请求**: 原生 `fetch` + 轻量封装
+*   **国际化 (i18n)**: 轻量响应式加载器（`en` / `zh-CN`），不依赖运行时框架
 
 ## 功能列表
 
 *   **用户认证**: 基于`.env`配置的后台登录与登出功能。
-*   **仪表盘**: 统一的仪表盘，以表格形式清晰展示所有已配置的代理服务（通用API和LLM API）。
+*   **现代化响应式界面**: 深色/浅色主题切换并持久化偏好，全新侧边栏与顶栏、骨架屏加载，适配桌面/平板/手机。
+*   **仪表盘**: 服务统计、实时搜索、类型筛选、复制地址、编辑、删除、模型列表与 OAuth 账号操作。
 *   **服务配置CRUD**:
-    *   **创建**: 通过动态表单创建新的通用API或LLM API服务。
+    *   **创建**: 通过动态表单创建新的通用API、LLM API或搜索API服务。
     *   **读取**: 实时从后端获取并展示服务列表。
     *   **更新**: 编辑已存在的服务配置。
     *   **状态切换**: 快速启用或禁用某个服务，并有安全确认提示。
 *   **密钥管理 (CRUD)**:
-    *   为指定的服务**查看**已配置的密钥列表（脱敏显示）。
-    *   **添加**新的API Key。
+    *   查看指定服务的服务端脱敏密钥列表。
+    *   **添加**新的API Key，或批量导入密钥。
     *   **更新**密钥的启用/禁用状态。
     *   **删除**指定的API Key，并有安全确认提示。
+    *   输入管理员密码确认后**导出**启用中的密钥。
+*   **状态监控**: 概览、流量图表与 SSE 实时日志，支持按服务或全局清除冷却中的密钥。
 *   **一键复制**: 快速复制每个代理服务的调用地址到剪贴板。
 *   **多语言支持**: 支持中英文无缝切换。
 
@@ -39,14 +42,17 @@
 ```
 frontend/
 └── src/
-    ├── api/          # 存放所有与后端交互的 Axios API 请求函数。
-    ├── components/   # 可复用的UI组件 (如 KeyManager.vue, LangSwitcher.vue)。
-    ├── locales/      # 存放国际化语言包文件 (如 en.json, zh-CN.json)。
-    ├── router/       # Vue Router配置，包括路由表和导航守卫。
-    ├── views/        # 页面级组件 (如 Login.vue, Dashboard.vue, Layout.vue)。
-    ├── App.vue       # Vue应用的根组件。
-    ├── i18n.js       # vue-i18n 的配置文件。
-    └── main.js       # 应用的入口文件，用于初始化Vue、Element Plus、i18n和路由。
+    ├── api/          # 共享 fetch API 客户端与 SSE 流客户端。
+    ├── components/   # 可复用 UI 组件（AppModal、AppFeedback、KeyManager、ModelList、OAuthAccounts、LangSwitcher）。
+    ├── locales/      # 国际化语言包（en.json、zh-CN.json）。
+    ├── router/       # Vue Router 配置，包括路由表和导航守卫。
+    ├── ui/           # Toast、确认/输入对话框及滚动锁定辅助。
+    ├── views/        # 页面级组件（Login.vue、Dashboard.vue、Layout.vue、Status.vue）。
+    ├── App.vue       # Vue 应用根组件。
+    ├── style.css     # 设计变量、深色/浅色主题与共享组件样式。
+    ├── theme.js      # 深色/浅色主题持久化与即时切换。
+    ├── i18n.js       # 轻量响应式 i18n 加载器。
+    └── main.js       # 应用入口，初始化 Vue、主题、i18n 和路由。
 ```
 
 ## 开发与部署

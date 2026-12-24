@@ -1,10 +1,5 @@
-// Server-Sent Events 客户端。
-//
-// 不用原生 EventSource: 管理接口用 `Authorization: Bearer <jwt>` 鉴权,
-// 而 EventSource 构造函数无法设置请求头, 只能把令牌塞进 URL, 那样会出现在
-// nginx 访问日志/浏览器历史里。这里用 fetch + ReadableStream, 可以正常带
-// 请求头, 并自己实现断线重连 (指数退避 + 抖动)。
-const STREAM_URL = '/admin/status/stream'
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+const STREAM_URL = `${API_BASE_URL}/admin/status/stream`
 
 export function openStatusStream({ onOpen, onEvent, onLog, onError } = {}) {
   const controller = new AbortController()
@@ -74,7 +69,6 @@ async function readStream(body, { onEvent, onLog, isStopped }) {
     if (done) return
 
     buffer += decoder.decode(value, { stream: true })
-    // SSE 记录之间用空行分隔; 统一换行符后按 '\n\n' 切分。
     buffer = buffer.replace(/\r\n/g, '\n')
     const chunks = buffer.split('\n\n')
     buffer = chunks.pop() || ''

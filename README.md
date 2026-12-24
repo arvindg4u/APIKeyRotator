@@ -12,7 +12,7 @@ A lightweight API key management and rotation service designed to provide a simp
 - 🎯 **Proxy Service**: Unified proxy interface for different API types, simplifying client integration
 - 🔎 **Search API Rotator**: A Tavily-compatible `/search` endpoint that rotates a pool of search accounts, parking a key whose plan/credit quota runs out and continuing on the next account
 - 🧰 **MCP Tools**: Expose the official Tavily tools over MCP Streamable HTTP at `/mcp/:slug`, so an agent harness consumes search as MCP tools
-- 📊 **Management Interface**: Modern Vue3-based web management interface with bilingual support (English/Chinese)
+- 📊 **Management Interface**: Modern Vue 3 admin UI with dark/light themes, responsive mobile/tablet/desktop layouts, bilingual support (English/Chinese), server-masked keys, password-confirmed key export, and status controls to clear cooling keys per service or globally
 - 🔒 **Secure Authentication**: JWT token authentication and proxy key verification
 - 🏗️ **Flexible Architecture**: Supports SQLite/MySQL databases and memory/Redis caching
 - 🛰️ **Egress IP Pool**: Route upstream traffic through multiple HTTP CONNECT proxies (for example WireGuard egress VMs); requests round-robin across the pool with sticky per-key affinity and automatic cooldown of a failing egress IP
@@ -157,7 +157,7 @@ The project is divided into two main parts: `backend` (a core API service writte
 ### 🛠️ Tech Stack
 
 - **Backend**: Go + Gin Framework + GORM ORM
-- **Frontend**: Vue 3 + JavaScript + Element Plus + Vue Router + Vue I18n
+- **Frontend**: Vue 3 + JavaScript + Lucide Vue + Vue Router + lightweight custom i18n
 - **Database**: MySQL 8.0+ (Enterprise) / SQLite (Lightweight)
 - **Cache**: Redis 6.0+ (Enterprise) / Memory Cache (Lightweight)
 - **Containerization**: Docker + Docker Compose

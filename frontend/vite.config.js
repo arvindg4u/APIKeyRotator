@@ -18,33 +18,49 @@ export default defineConfig(({ mode }) => {
       vue(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+        manifestFilename: 'manifest.json',
+        includeAssets: [
+          'favicon.ico',
+          'favicon.svg',
+          'favicon-16x16.png',
+          'favicon-32x32.png',
+          'favicon-48x48.png',
+          'apple-touch-icon.png',
+          'mask-icon.svg',
+        ],
         manifest: {
+          id: '/',
           name: 'API Key Rotator',
           short_name: 'KeyRotator',
           description: 'Manage and rotate API keys with smart failover and load balancing.',
+          lang: 'en',
+          dir: 'ltr',
           theme_color: '#4f46e5',
           background_color: '#ffffff',
           display: 'standalone',
-          orientation: 'portrait',
+          display_override: ['standalone', 'minimal-ui'],
+          orientation: 'any',
           scope: '/',
           start_url: '/',
+          categories: ['productivity', 'utilities'],
           icons: [
             {
               src: 'pwa-192x192.png',
               sizes: '192x192',
-              type: 'image/png'
+              type: 'image/png',
+              purpose: 'any'
             },
             {
               src: 'pwa-512x512.png',
               sizes: '512x512',
-              type: 'image/png'
+              type: 'image/png',
+              purpose: 'any'
             },
             {
               src: 'maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
-              purpose: 'any maskable'
+              purpose: 'maskable'
             }
           ]
         }

@@ -1,38 +1,62 @@
 <template>
-  <el-dropdown @command="handleCommand" trigger="click">
-    <el-button type="primary" text>
-      {{ $t('langSwitcher.label') }}
-      <el-icon class="el-icon--right"><arrow-down /></el-icon>
-    </el-button>
-    <template #dropdown>
-      <el-dropdown-menu>
-        <el-dropdown-item command="zh-CN" :disabled="locale === 'zh-CN'">中文</el-dropdown-item>
-        <el-dropdown-item command="en" :disabled="locale === 'en'">English</el-dropdown-item>
-      </el-dropdown-menu>
-    </template>
-  </el-dropdown>
+  <div class="lang-switcher" role="group" :aria-label="t('langSwitcher.label')">
+    <button
+      v-for="option in availableLocales"
+      :key="option.value"
+      class="lang-option"
+      :class="{ active: locale === option.value }"
+      type="button"
+      :aria-pressed="locale === option.value"
+      :title="option.label"
+      @click="setLocale(option.value)"
+    >
+      {{ option.short }}
+    </button>
+  </div>
 </template>
 
 <script setup>
-import { useI18n } from 'vue-i18n';
-import { ArrowDown } from '@element-plus/icons-vue'
-
-const { locale } = useI18n();
-
-const handleCommand = (command) => {
-  if (locale.value === command) return;
-  locale.value = command;
-  localStorage.setItem('locale', command);
-};
+import { availableLocales, locale, setLocale, t } from '../i18n'
 </script>
 
 <style scoped>
-.el-button.el-button--text {
-  color: white;
+.lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-panel);
 }
-.el-button.el-button--text:hover,
-.el-button.el-button--text:focus {
-  color: white;
-  background-color: transparent;
+.lang-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+}
+.lang-option:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.lang-option.active {
+  background: var(--bg-active);
+  color: var(--text);
+}
+@media (pointer: coarse) {
+  .lang-option {
+    min-width: 36px;
+    height: 32px;
+  }
 }
 </style>
