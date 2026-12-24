@@ -8,11 +8,14 @@ WORKDIR /app
 # 专门用于安装依赖，以便在源码未改变时利用 Docker 缓存
 FROM base AS dependencies
 
-# 复制package文件
-COPY package.json ./
+# 与 CI / 根 Dockerfile 一致：使用 pnpm v9（v10 会破坏 esbuild/vue-demi postinstall）
+RUN npm install -g pnpm@9
+
+# 复制 package 与锁文件
+COPY package.json pnpm-lock.yaml ./
 
 # 安装依赖
-RUN npm install
+RUN pnpm install --frozen-lockfile
 
 # ---- Stage 3: Development ----
 # 开发环境阶段：基于已安装的依赖，准备运行开发服务器
@@ -24,13 +27,13 @@ COPY . .
 EXPOSE 5173
 
 # 设置默认的开发启动命令
-CMD ["npm", "run", "dev"]
+CMD ["pnpm", "run", "dev"]
 
 # ---- Stage 4: Builder ----
 # 构建阶段：用于生成生产环境的静态文件
 FROM dependencies AS builder
 COPY . .
-RUN npm run build
+RUN pnpm run build
 
 # ---- Stage 5: Production ----
 # 生产阶段：最终的、轻量的 Nginx 镜像

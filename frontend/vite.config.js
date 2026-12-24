@@ -10,8 +10,6 @@ export default defineConfig(({ mode }) => {
   // process.cwd() 获取当前工作目录，loadEnv 会在这里寻找 .env 文件
   const env = loadEnv(mode, process.cwd());
 
-  console.log('Vite Proxy Target URL:', env.VITE_API_TARGET_URL);
-
   // 返回最终的配置对象
   return {
     plugins: [
@@ -33,10 +31,10 @@ export default defineConfig(({ mode }) => {
           name: 'API Key Rotator',
           short_name: 'KeyRotator',
           description: 'Manage and rotate API keys with smart failover and load balancing.',
-          lang: 'en',
+          lang: 'zh-CN',
           dir: 'ltr',
-          theme_color: '#4f46e5',
-          background_color: '#ffffff',
+          theme_color: '#050507',
+          background_color: '#050507',
           display: 'standalone',
           display_override: ['standalone', 'minimal-ui'],
           orientation: 'any',

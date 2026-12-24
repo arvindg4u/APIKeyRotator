@@ -4,7 +4,8 @@ API Key Rotator: a self-hosted gateway that fronts upstream LLM/REST providers a
 pool of API keys. Two parts in one repo:
 
 - `backend/` — Go 1.21 module `api-key-rotator/backend`, Gin + GORM.
-- `frontend/` — Vue 3 + Vite + Element Plus SPA. It is built **into the backend image** and
+- `frontend/` — Vue 3 + Vite SPA with `@lucide/vue` icons and a custom CSS design system
+  (native `fetch`, lightweight custom i18n). It is built **into the backend image** and
   served by Go from `./static` (there is no separate production frontend image).
 
 ## Read these first — they are the source of truth

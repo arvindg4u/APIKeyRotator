@@ -12,7 +12,6 @@
     "showPassword": "显示密码",
     "hidePassword": "隐藏密码"
   },
-  "test": "测试",
   "layout": {
     "title": "API 密钥轮换器",
     "logout": "退出登录",
@@ -25,8 +24,8 @@
     "workspace": "工作区",
     "services": "服务管理",
     "systemStatus": "系统状态",
-    "runtimeName": "Cloudflare Worker",
-    "runtimeMeta": "D1 · Durable Objects"
+    "runtimeName": "自托管",
+    "runtimeMeta": "密钥轮换网关"
   },
   "login": {
     "title": "API Key Rotator 登录",
@@ -41,7 +40,7 @@
     "secureAdmin": "安全管理",
     "signingIn": "登录中…",
     "rotatingKeyPools": "轮换密钥池",
-    "runtimeBadge": "Cloudflare Worker",
+    "runtimeBadge": "自托管",
     "tokenMissing": "登录成功但未返回会话令牌"
   },
   "oauth": {
@@ -84,11 +83,7 @@
     "enableConfirm": "确定要启用这个服务吗?",
     "disableConfirm": "确定要禁用这个服务吗?",
     "table": {
-      "id": "ID",
-      "name": "服务名称",
-      "slug": "服务标识 (Slug)",
       "type": "类型",
-      "targetUrl": "目标地址",
       "status": "状态",
       "actions": "操作",
       "service": "服务",
@@ -117,20 +112,17 @@
       "slug": "服务标识 (Slug)",
       "slugPlaceholder": "例如：openai-prod (全局唯一, 只能是小写字母和-)",
       "method": "请求方法",
-      "methodPlaceholder": "选择请求方法",
       "targetUrl": "目标URL",
       "targetUrlPlaceholder": "https://api.weatherstack.com",
       "hideAgentTools": "隐藏 Agent 工具",
       "hideAgentToolsHelp": "从 tools/list 中隐藏官方 ElevenLabs agents_* 工具，并拒绝对它们的直接调用。创意/TTS/语音工具仍然可用。",
       "apiFormat": "API 格式",
-      "apiFormatPlaceholder": "选择API格式",
       "openaiCompatible": "OpenAI Compatible",
       "geminiNative": "Gemini Native",
       "anthropicNative": "Anthropic Native",
       "targetBaseUrl": "目标Base URL",
       "targetBaseUrlPlaceholder": "https://api.openai.com/v1",
       "outputFormat": "客户端格式",
-      "outputFormatPlaceholder": "选择客户端SDK格式 (启用双向转换)",
       "outputFormatNone": "与API格式相同",
       "outputFormatOpenai": "OpenAI SDK",
       "outputFormatOpenaiResponses": "OpenAI Responses API (Codex CLI)",
@@ -138,8 +130,6 @@
       "outputFormatGemini": "Gemini SDK",
       "outputFormatHelpText": "指定客户端使用的SDK格式，代理服务会自动将请求和响应转换为对应格式。例如需要接入 Claude Code，则选择 Anthropic SDK。",
       "keyLocation": "密钥位置",
-      "keyLocationPlaceholder": "选择密钥注入位置",
-      "keyLocationPlaceholderOptional": "留空则使用适配器默认配置",
       "keyName": "密钥名称",
       "keyNamePlaceholder": "例如：Authorization 或 access_key",
       "keyNamePlaceholderOptional": "留空则使用适配器默认配置",
@@ -262,7 +252,6 @@
     "deleteConfirm": "确定要删除这个Key吗?",
     "delete": "删除",
     "table": {
-      "id": "#",
       "key": "API Key（脱敏）",
       "status": "状态",
       "actions": "操作"
@@ -298,7 +287,6 @@
     "disabled": "禁用",
     "activeAria": "启用密钥",
     "disabledAria": "禁用密钥",
-    "exportConfirm": "确定以明文导出 {count} 个启用的密钥到文件吗？请妥善保管下载的文件。",
     "exportPasswordPrompt": "确定以明文导出 {count} 个启用的密钥吗？请输入管理员密码确认。请妥善保管下载的文件。",
     "exportPasswordPlaceholder": "管理员密码",
     "exportPasswordRequired": "请输入管理员密码"
@@ -308,15 +296,10 @@
   },
   "status": {
     "title": "系统状态",
-    "nav": {
-      "dashboard": "服务管理",
-      "status": "状态监控"
-    },
     "refresh": "自动刷新",
     "refreshNow": "刷新",
     "connected": "实时",
     "disconnected": "重连中…",
-    "overview": "概览",
     "traffic": {
       "requests": "请求数",
       "requestsShort": "请求",
@@ -363,10 +346,6 @@
     "enabled": "已启用",
     "disabled": "未启用",
     "field": {
-      "status": "状态",
-      "uptime": "运行时长",
-      "version": "版本",
-      "goVersion": "运行时",
       "cache": "缓存",
       "database": "数据库",
       "egress": "出口代理",
@@ -378,11 +357,9 @@
     "perConfig": {
       "title": "各服务状态",
       "name": "服务",
-      "slug": "Slug",
       "type": "类型",
       "active": "启用",
       "keys": "Key 总数",
-      "activeKeys": "启用 Key",
       "coolingKeys": "冷却中",
       "actions": "操作",
       "clearCooling": "清除冷却",
@@ -406,7 +383,6 @@
     "sectionsLabel": "状态分区",
     "operational": "API Key Rotator 运行正常",
     "unknown": "未知",
-    "stale": "数据过期",
     "uptime": "运行时长 {uptime}",
     "versionLabel": "版本 {version}",
     "runtimeLabel": "运行时 {version}",
@@ -415,8 +391,6 @@
       "overviewHint": "状态接口未响应，请检查 API 连接后重试。",
       "trafficTitle": "无法加载流量指标",
       "trafficHint": "无法加载流量数据，请检查 API 连接后重试。",
-      "staleTitle": "正在显示过期数据",
-      "staleHint": "最新刷新失败，显示的数据可能已过期。",
       "staleBanner": "状态数据可能已过期"
     }
   }

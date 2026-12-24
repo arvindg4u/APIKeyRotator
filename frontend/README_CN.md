@@ -57,40 +57,32 @@ frontend/
 
 ## 开发与部署
 
-本项目已完全容器化，无论是开发还是生产部署，都通过 Docker 和 Docker Compose 进行管理，无需在本地安装 Node.js 环境。
+前端使用 **pnpm v9**（v10 会破坏 esbuild/vue-demi 的 postinstall），与 CI 和根生产镜像保持一致。
 
-### 启动开发环境
+### 本地开发
 
-请参考**项目根目录**下的 `README.md` 或 `backend/README.md` 中关于本地开发的说明。核心步骤如下：
+在 `frontend/` 目录运行：
 
-1.  在项目根目录创建并配置好 `.env` 文件。
-2.  在项目根目录运行 `docker-compose up --build`。
+```bash
+pnpm install
+pnpm run dev
+```
 
-Docker Compose 会自动完成所有工作，包括：
-*   构建前端开发镜像 (`target: development`)。
-*   安装所有 npm 依赖。
-*   启动 Vite 开发服务器。
+Vite 会在 `http://localhost:5173` 启动，并将 `/admin`、`/llm`、`/api` 代理到 `$VITE_API_TARGET_URL`（默认 `http://localhost:8000`）。
 
-启动后，你可以通过 `http://localhost:5173` 访问前端应用。由于源码被挂载到容器中，任何对 `frontend/src` 目录下的文件修改都会触发**热重载**。
+也可以在项目根目录运行 `docker-compose up --build`；根 `docker-compose.yml` 使用 `frontend/Dockerfile` 的 `development` 阶段。
 
 ### 生产环境部署
 
-生产环境的部署同样由 Docker Compose (`docker-compose.prod.yml`) 管理。
+生产环境使用仓库根目录 `Dockerfile` 构建的**单一镜像**：Go 后端与已构建的前端（`frontend/dist` 复制到 `./static`）一起运行，由 Go 提供 SPA 静态文件。生产上线请遵循 `DEPLOYMENT.md`。
 
-当执行 `docker-compose -f docker-compose.prod.yml up --build` 时，Docker 会执行 `frontend/Dockerfile` 中的生产构建流程：
-1.  **构建阶段 (`builder`)**: 在一个临时的容器中，执行 `npm run build`，生成优化的静态文件到 `/app/dist` 目录。
-2.  **生产阶段 (`production`)**:
-    *   使用一个非常轻量的 `nginx:alpine` 镜像作为最终镜像。
-    *   将上一个阶段生成的 `/app/dist` 目录下的所有静态文件，复制到 Nginx 的网站根目录 `/usr/share/nginx/html`。
-    *   将项目中的 `nginx.conf` 配置文件复制到容器中，用于处理 API 反向代理和 Vue Router 的 history 模式。
-
-最终，一个只包含 Nginx 和静态文件的、高度优化的镜像被创建并运行，提供了高性能和高安全性的前端服务。
+`frontend/Dockerfile` 用于独立/分离部署。其 `production` 阶段通过 `pnpm run build` 构建应用，并使用 `nginx:alpine` 与 `frontend/nginx.conf` 提供服务（代理 `/admin` 及 SSE 流）。仓库中不存在 `docker-compose.prod.yml`。
 
 ## Dockerfile 解析
 
-`frontend/Dockerfile` 采用了**多阶段构建 (Multi-stage builds)** 策略，这是一个最佳实践，可以同时保证开发时的便利性和生产镜像的轻量化。
+`frontend/Dockerfile` 采用**多阶段构建**策略，兼顾开发便利性与生产镜像轻量化。
 
-*   **`base` & `dependencies` 阶段**: 基础环境和依赖安装。这一层被后续多个阶段共享，可以有效利用 Docker 的层缓存。
-*   **`development` 阶段**: 用于本地开发。它直接使用 `dependencies` 阶段的结果，并运行 `npm run dev` 启动 Vite 服务器。`docker-compose.yml` 会选用这个阶段。
-*   **`builder` 阶段**: 专门用于执行 `npm run build`，生成生产环境的静态文件。
-*   **`production` 阶段**: 最终的生产镜像。它只从 `builder` 阶段拷贝构建产物，完全不包含 Node.js、npm 或源代码，因此镜像体积非常小。`docker-compose.prod.yml` 会选用这个阶段。
+*   **`base` & `dependencies` 阶段**: 基础 Node 镜像、安装 pnpm v9，并通过 frozen lockfile 安装依赖。
+*   **`development` 阶段**: 运行 `pnpm run dev` 用于本地开发（`docker-compose.yml` 选用该阶段）。
+*   **`builder` 阶段**: 执行 `pnpm run build`，在 `/app/dist` 生成静态文件。
+*   **`production` 阶段**: 仅将构建产物与 `nginx.conf` 复制到 `nginx:alpine`，不包含 Node.js、npm 或源代码。

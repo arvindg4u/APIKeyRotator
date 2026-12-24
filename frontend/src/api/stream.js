@@ -1,3 +1,5 @@
+import router from '../router'
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 const STREAM_URL = `${API_BASE_URL}/admin/status/stream`
 
@@ -22,8 +24,8 @@ export function openStatusStream({ onOpen, onEvent, onLog, onError } = {}) {
 
         if (res.status === 401) {
           localStorage.removeItem('authToken')
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login'
+          if (router.currentRoute.value.name !== 'Login') {
+            void router.replace({ name: 'Login' })
           }
           return
         }

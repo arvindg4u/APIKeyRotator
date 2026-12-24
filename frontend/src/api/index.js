@@ -1,4 +1,5 @@
 import { toast } from '../ui/feedback'
+import router from '../router'
 
 // API origin for split hosting (EdgeOne Pages static UI + Neon Function API).
 // Leave VITE_API_BASE_URL empty to use same-origin relative paths.
@@ -52,8 +53,8 @@ async function request(method, path, { body, params, skipErrorToast = false } = 
   if (!response.ok) {
     if (response.status === 401) {
       localStorage.removeItem('authToken')
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login'
+      if (router.currentRoute.value.name !== 'Login') {
+        void router.replace({ name: 'Login' })
       }
       const error = new Error('Unauthorized')
       error.response = { status: response.status, data }

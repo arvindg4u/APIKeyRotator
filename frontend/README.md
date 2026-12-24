@@ -57,40 +57,32 @@ frontend/
 
 ## Development and Deployment
 
-This project is fully containerized. Both development and production deployment are managed through Docker and Docker Compose, eliminating the need to install a Node.js environment locally.
+The frontend uses **pnpm v9** (v10 breaks esbuild/vue-demi postinstall), matching CI and the root production image.
 
-### Starting the Development Environment
+### Local Development
 
-Please refer to the instructions on local development in the **project root's** `README.md` or `backend/README.md`. The core steps are as follows:
+Run from `frontend/`:
 
-1.  Create and configure the `.env` file in the project root.
-2.  Run `docker-compose up --build` in the project root.
+```bash
+pnpm install
+pnpm run dev
+```
 
-Docker Compose will handle everything automatically, including:
-*   Building the frontend development image (`target: development`).
-*   Installing all npm dependencies.
-*   Starting the Vite development server.
+Vite serves the app at `http://localhost:5173` and proxies `/admin`, `/llm`, and `/api` to `$VITE_API_TARGET_URL` (default `http://localhost:8000`).
 
-After startup, you can access the frontend application at `http://localhost:5173`. Since the source code is mounted into the container, any changes to files in the `frontend/src` directory will trigger **hot reloading**.
+You can also run the root development stack with `docker-compose up --build`; the root `docker-compose.yml` uses the `development` target of `frontend/Dockerfile`.
 
 ### Production Deployment
 
-Production deployment is also managed by Docker Compose (`docker-compose.prod.yml`).
+Production uses **one image** built from the repository root `Dockerfile`: the Go backend and the built frontend (`frontend/dist` copied to `./static`) run together, and Go serves the SPA. Follow `DEPLOYMENT.md` for production cutovers.
 
-When you run `docker-compose -f docker-compose.prod.yml up --build`, Docker executes the production build process in `frontend/Dockerfile`:
-1.  **Build Stage (`builder`)**: In a temporary container, `npm run build` is executed to generate optimized static files in the `/app/dist` directory.
-2.  **Production Stage (`production`)**:
-    *   A very lightweight `nginx:alpine` image is used as the final image.
-    *   All static files from the `/app/dist` directory of the previous stage are copied to the Nginx web root `/usr/share/nginx/html`.
-    *   The project's `nginx.conf` file is copied into the container to handle API reverse proxying and Vue Router's history mode.
-
-Ultimately, a highly optimized image containing only Nginx and static files is created and run, providing a high-performance and secure frontend service.
+`frontend/Dockerfile` is available for standalone/split deployments. Its `production` target builds the app with `pnpm run build` and serves it with `nginx:alpine` using `frontend/nginx.conf` (which proxies `/admin` including the SSE stream). There is no `docker-compose.prod.yml` in this repository.
 
 ## Dockerfile Explained
 
-The `frontend/Dockerfile` uses a **Multi-stage builds** strategy, which is a best practice that ensures both development convenience and a lightweight production image.
+The `frontend/Dockerfile` uses a **multi-stage build** strategy for development convenience and a lightweight production image.
 
-*   **`base` & `dependencies` Stages**: Base environment and dependency installation. This layer is shared by subsequent stages, effectively utilizing Docker's layer caching.
-*   **`development` Stage**: Used for local development. It directly uses the result of the `dependencies` stage and runs `npm run dev` to start the Vite server. `docker-compose.yml` selects this stage.
-*   **`builder` Stage**: Specifically for running `npm run build` to generate static files for the production environment.
-*   **`production` Stage**: The final production image. It only copies the build artifacts from the `builder` stage and contains no Node.js, npm, or source code, resulting in a very small image size. `docker-compose.prod.yml` selects this stage.
+*   **`base` & `dependencies` Stages**: Base Node image plus pnpm v9 and a frozen-lockfile install.
+*   **`development` Stage**: Runs `pnpm run dev` for local development (`docker-compose.yml` selects this stage).
+*   **`builder` Stage**: Runs `pnpm run build` to generate static files in `/app/dist`.
+*   **`production` Stage**: Copies only the build artifacts and `nginx.conf` into `nginx:alpine`, with no Node.js, npm, or source code.

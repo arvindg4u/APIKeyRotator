@@ -55,10 +55,6 @@ export function setLocale(value) {
   syncDocumentLanguage()
 }
 
-export function useI18n() {
-  return { t, locale, setLocale }
-}
-
 syncDocumentLanguage()
 
 export default {
