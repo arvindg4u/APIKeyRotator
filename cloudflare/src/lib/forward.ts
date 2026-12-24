@@ -41,12 +41,13 @@ export interface ForwardOptions {
   method: string
   target: URL
   headers: Headers
-  body: ArrayBuffer | null
+  body: ArrayBuffer | Uint8Array | null
   executionCtx: ExecutionContextLike
+  transformResponse?: (res: Response) => Promise<Response>
 }
 
 export async function forwardWithRotation(opts: ForwardOptions): Promise<Response> {
-  const { env, config, method, target, headers, body, executionCtx } = opts
+  const { env, config, method, target, headers, body, executionCtx, transformResponse } = opts
   const started = Date.now()
   const rpc = rotator(env, config.slug)
   const activeKeys = (config.api_keys ?? []).filter((k) => k.is_active)
@@ -93,6 +94,9 @@ export async function forwardWithRotation(opts: ForwardOptions): Promise<Respons
 
     if (!isRetryable(res.status)) {
       executionCtx.waitUntil(rpc.recordRequest(config.slug, res.status, Date.now() - started))
+      if (transformResponse && res.status >= 200 && res.status < 300) {
+        return transformResponse(res)
+      }
       return new Response(res.body, { status: res.status, headers: res.headers })
     }
 
