@@ -20,6 +20,7 @@ type LoginResponse struct {
 // AppConfigResponse 应用配置响应
 type AppConfigResponse struct {
 	ProxyPublicBaseURL string `json:"proxy_public_base_url"`
+	OAuthMCP           bool   `json:"oauth_mcp"`
 }
 
 // ProxyConfigCreate 创建或更新代理配置的统一请求

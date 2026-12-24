@@ -148,7 +148,7 @@ The project is divided into two main parts: `backend` (a core API service writte
 
 - `backend/`: The backend service responsible for API proxying, key management, and authentication.
 - `frontend/`: The frontend application that provides a user-friendly web interface for managing proxy configurations and keys.
-- `cloudflare/`: Optional free-plan reimplementation (Worker + D1 + Durable Object) that serves the same `/llm`, `/proxy`, `/search` and `/mcp` endpoints; see `cloudflare/README.md`.
+- `cloudflare/`: Optional free-plan reimplementation (Worker + D1 + Durable Object) that serves the same `/llm`, `/proxy`, `/search` and `/mcp` endpoints; see `cloudflare/README.md`. ElevenLabs OAuth MCP account management is available only in the Cloudflare Worker deployment; the Go backend supports the API-key-based ElevenLabs preset.
 - `Dockerfile`: Used to build the Docker image for the lightweight version.
 - `Dockerfile.enterprise`: Used to build the Docker image for the enterprise version.
 - `docker-compose.yml`: For quick deployment of the lightweight version.

@@ -188,7 +188,7 @@
               <Boxes :size="16" />
             </button>
             <button
-              v-if="config.api_format === 'elevenlabs_mcp'"
+              v-if="config.api_format === 'elevenlabs_mcp' && supportsOAuthMcp"
               class="icon-btn"
               type="button"
               :aria-label="$t('dashboard.actions.oauthAccounts')"
@@ -282,7 +282,7 @@
               <select id="config-generic-provider" v-model="configForm.api_format" class="select-input" @change="clearFormError('api_format')">
                 <option :value="'generic'">{{ $t('dashboard.form.genericApi') }}</option>
                 <option :value="'elevenlabs'">{{ $t('dashboard.form.elevenlabs') }}</option>
-                <option :value="'elevenlabs_mcp'">{{ $t('dashboard.form.elevenlabsOAuthMcp') }}</option>
+                <option v-if="supportsOAuthMcp || configForm.api_format === 'elevenlabs_mcp'" :value="'elevenlabs_mcp'">{{ $t('dashboard.form.elevenlabsOAuthMcp') }}</option>
               </select>
               <p v-if="formErrors.api_format" class="field-error" role="alert">{{ formErrors.api_format }}</p>
             </div>
@@ -311,7 +311,7 @@
             />
             <p v-if="formErrors.target_url" class="field-error" role="alert">{{ formErrors.target_url }}</p>
           </div>
-          <div v-if="configForm.api_format === 'elevenlabs_mcp'" class="field">
+          <div v-if="configForm.api_format === 'elevenlabs_mcp' && supportsOAuthMcp" class="field">
             <label class="field-label">{{ $t('dashboard.form.hideAgentTools') }}</label>
             <div class="switch-field">
               <button
@@ -758,11 +758,13 @@ const openModelList = (row) => {
 const oauthManagerVisible = ref(false)
 const selectedOAuthConfig = ref(null)
 const openOAuthManager = (row) => {
+  if (!supportsOAuthMcp.value) return
   selectedOAuthConfig.value = row
   oauthManagerVisible.value = true
 }
 
-const appConfig = ref({ proxy_public_base_url: '' })
+const appConfig = ref({ proxy_public_base_url: '', oauth_mcp: false })
+const supportsOAuthMcp = computed(() => appConfig.value?.oauth_mcp === true)
 
 const stripOAuthQueryParams = () => {
   const url = new URL(window.location.href)
@@ -807,7 +809,7 @@ const fetchConfigs = async () => {
     if (params.get('oauth') === 'success') {
       const oauthConfig = await resolveOAuthConfig(params)
       toast.success(t('oauth.success'))
-      if (oauthConfig) openOAuthManager(oauthConfig)
+      if (oauthConfig && supportsOAuthMcp.value) openOAuthManager(oauthConfig)
     }
     if (hasOAuthReturn) stripOAuthQueryParams()
   } catch (error) {
@@ -1014,9 +1016,9 @@ const handleCopy = async (row) => {
   }
 }
 
-onMounted(() => {
-  fetchConfigs()
-  fetchAppConfig()
+onMounted(async () => {
+  await fetchAppConfig()
+  await fetchConfigs()
 })
 </script>
 

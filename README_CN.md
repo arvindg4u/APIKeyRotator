@@ -147,7 +147,7 @@ docker-compose -f docker-compose.enterprise.yml up -d
 
 - `backend/`: 后端服务，负责API代理、密钥管理和认证。
 - `frontend/`: 前端应用，提供一个用户友好的Web界面来管理代理配置和密钥。
-- `cloudflare/`: 可选的无服务器实现（Worker + D1 + Durable Object），提供相同的 `/llm`、`/proxy`、`/search` 和 `/mcp` 接口；详见 `cloudflare/README.md`。
+- `cloudflare/`: 可选的无服务器实现（Worker + D1 + Durable Object），提供相同的 `/llm`、`/proxy`、`/search` 和 `/mcp` 接口；详见 `cloudflare/README.md`。ElevenLabs OAuth MCP 账号管理仅在 Cloudflare Worker 部署中可用；Go 后端仅支持基于 API Key 的 ElevenLabs 预设。
 - `Dockerfile`: 用于构建轻量级版本的Docker镜像。
 - `Dockerfile.enterprise`: 用于构建企业级版本的Docker镜像。
 - `docker-compose.yml`: 用于快速部署轻量级版本。

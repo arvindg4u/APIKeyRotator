@@ -150,7 +150,7 @@ adminRoutes.post('/login', async (c) => {
 
 adminRoutes.get('/app-config', (c) => {
   const base = c.env.PROXY_PUBLIC_BASE_URL || new URL(c.req.url).origin
-  return c.json({ proxy_public_base_url: base })
+  return c.json({ proxy_public_base_url: base, oauth_mcp: true })
 })
 
 // --- protected ---
