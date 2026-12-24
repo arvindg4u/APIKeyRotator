@@ -24,7 +24,7 @@ export async function completeElevenLabsCallback(
   state: string,
   iss: string | undefined,
   requestUrl?: string,
-): Promise<{ credentialId: number; label: string | null }> {
+): Promise<{ credentialId: number; configId: number; label: string | null }> {
   const consumed = await consumeOAuthState(env, state)
   if (!consumed) throw new Error('OAuth state expired or already used')
   if (iss && iss.replace(/\/$/, '') !== consumed.row.issuer.replace(/\/$/, '')) {
@@ -40,7 +40,7 @@ export async function completeElevenLabsCallback(
     exchanged.expiresAt,
     exchanged.scope,
   )
-  return { credentialId, label: consumed.row.label }
+  return { credentialId, configId: consumed.row.proxy_config_id, label: consumed.row.label }
 }
 
 oauthRoutes.get('/elevenlabs/callback', async (c) => {
@@ -60,8 +60,8 @@ oauthRoutes.get('/elevenlabs/callback', async (c) => {
   if (!code || !state) return c.html('<h1>Missing OAuth code/state</h1>', 400)
 
   try {
-    const { credentialId } = await completeElevenLabsCallback(c.env, code, state, iss, c.req.url)
-    const target = `${base}/?oauth=success&credential=${credentialId}`
+    const { credentialId, configId } = await completeElevenLabsCallback(c.env, code, state, iss, c.req.url)
+    const target = `${base}/?oauth=success&credential=${credentialId}&config_id=${configId}`
     return c.html(
       `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${escapeHtml(target)}"><title>ElevenLabs connected</title></head><body style="font-family:system-ui;padding:2rem"><h2>ElevenLabs account connected</h2><p>Returning to the dashboard…</p><p><a href="${escapeHtml(target)}">Open dashboard</a></p><script>window.location.replace(${JSON.stringify(target)})</script></body></html>`,
       200,

@@ -120,6 +120,7 @@ watch(
   (visible) => {
     if (visible) load()
   },
+  { immediate: true },
 )
 
 const connectAccount = async () => {

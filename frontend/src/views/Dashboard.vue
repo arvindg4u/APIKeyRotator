@@ -504,6 +504,7 @@ import {
   updateProxyConfig,
   deleteProxyConfig,
   getAppConfig,
+  getOAuthCredentials,
   updateConfigStatus,
 } from '../api'
 import { confirmDialog, toast, toastApiError } from '../ui/feedback'
@@ -763,6 +764,38 @@ const openOAuthManager = (row) => {
 
 const appConfig = ref({ proxy_public_base_url: '' })
 
+const stripOAuthQueryParams = () => {
+  const url = new URL(window.location.href)
+  url.searchParams.delete('oauth')
+  url.searchParams.delete('credential')
+  url.searchParams.delete('config_id')
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+}
+
+const resolveOAuthConfig = async (params) => {
+  const oauthConfigs = configs.value.filter((cfg) => cfg.api_format === 'elevenlabs_mcp')
+  if (oauthConfigs.length === 0) return null
+  const configId = Number(params.get('config_id'))
+  if (Number.isInteger(configId) && configId > 0) {
+    const matched = oauthConfigs.find((cfg) => Number(cfg.id) === configId)
+    if (matched) return matched
+  }
+  const credentialId = Number(params.get('credential'))
+  if (Number.isInteger(credentialId) && credentialId > 0) {
+    for (const cfg of oauthConfigs) {
+      try {
+        const response = await getOAuthCredentials(cfg.slug, { skipErrorToast: true })
+        if ((response.data?.credentials || []).some((item) => Number(item.id) === credentialId)) {
+          return cfg
+        }
+      } catch {
+        /* try the next OAuth config */
+      }
+    }
+  }
+  return oauthConfigs[0]
+}
+
 const fetchConfigs = async () => {
   try {
     loading.value = true
@@ -770,12 +803,13 @@ const fetchConfigs = async () => {
     const response = await getAllConfigs()
     configs.value = response.data
     const params = new URLSearchParams(window.location.search)
+    const hasOAuthReturn = params.has('oauth') || params.has('credential') || params.has('config_id')
     if (params.get('oauth') === 'success') {
+      const oauthConfig = await resolveOAuthConfig(params)
       toast.success(t('oauth.success'))
-      const oauthConfig = configs.value.find((cfg) => cfg.api_format === 'elevenlabs_mcp')
       if (oauthConfig) openOAuthManager(oauthConfig)
-      window.history.replaceState({}, '', window.location.pathname)
     }
+    if (hasOAuthReturn) stripOAuthQueryParams()
   } catch (error) {
     loadError.value = true
     toastApiError(error, t('dashboard.messages.loadFailed'))
@@ -968,6 +1002,10 @@ const handleCopy = async (row) => {
   if (row.config_type === 'GENERIC') proxyUrl = `${baseUrl}/proxy/${row.slug}`
   else if (row.config_type === 'SEARCH') proxyUrl = `${baseUrl}/search/${row.slug}`
   else if (row.config_type === 'LLM') proxyUrl = `${baseUrl}/llm/${row.slug}`
+  if (!proxyUrl) {
+    toast.error(t('dashboard.messages.copyFailed'))
+    return
+  }
   try {
     await copyText(proxyUrl)
     toast.success({ message: t('dashboard.messages.copySuccess', { url: proxyUrl }), duration: 2000 })

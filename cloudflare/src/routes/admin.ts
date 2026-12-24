@@ -421,7 +421,12 @@ protectedApp.post('/oauth/elevenlabs/complete', async (c) => {
   if (!code || !state) return c.json({ error: 'callback URL must contain code and state' }, 400)
   try {
     const result = await completeElevenLabsCallback(c.env, code, state, iss, c.req.url)
-    return c.json({ success: true, credential_id: result.credentialId, label: result.label })
+    return c.json({
+      success: true,
+      credential_id: result.credentialId,
+      config_id: result.configId,
+      label: result.label,
+    })
   } catch (error) {
     return c.json({ error: String(error) }, 502)
   }
